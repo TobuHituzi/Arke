@@ -116,3 +116,9 @@
 - 指摘3: 修正済み。`shows`/`shows_at` は「そのペインのアクティブタブの view が owner の view」の O(1) 比較に置換（閉じたタブでは不一致＝false で従来どおり）。`tab_has_home` と `tab_page` も `tab_of` による逆引きをやめ、対象タブ自身と `owner.view` を直接比較する形にした。
 
 検証: `cargo check -p arke-app --tests` / `cargo build -p arke-app` 成功。全 lib スイート（cargo-nextest）1662件実行で1661 passed・565 skipped、1件が既知の遅い `sort_flyout_by_keyboard`（`tests::keyboard_reach`）のタイムアウト（単体では約58秒で通過、「changed_settings」側は全体実行内でも通過）。`settings_about_shows_it_and_turns_it_off` は nextest では通過。新規テスト2件（`pane_groups_ref_matches_pane_groups`、`the_pane_ratio_is_saved_when_the_divider_drag_ends`）を追加。GUI確認も実施済み（当ホストの gui-vnc-umi コンテナ、xdotool操作）: 区切りドラッグで画面上の位置は即時移動し、リリース後に保存された ratio が画面レイアウトと一致すること、再起動後にドラッグ位置へ復元されること、左ペインに Home を表示したまま右ペインが操作可能であることを確認（スクリーンショット `arke-perf-fix-*.png` を Samba 共有に配置）。
+
+## 修正結果（指摘4〜5、2026-12-16）
+
+指摘6〜8には手を入れていない。概要は `PANE-TABS-PROGRESS.md` の「Perf fixes 4–5」節参照。
+
+- 指摘4: 修正済み。描画時の `home_follow_navigation` と `home_sync_favorite_images` の2ループを1つの `home_sync`（`home_page.rs:530`、描画時は `home_paint_sync` 経由で `render.rs:70` から、履歴ステップ時は従来どおり `home_follow_navigation` から）に統合し、表示中の Home ごとに `sidebar_favorites` を1回だけ構築（各 Home の所有タブの `places` から。`places` の `Arc` はタブごとに異なりうるため owner_view 単位で構築）して、場所・お気に入りの同期とお気に入りアイコンの同期の両方に共用するようにした。従来は両ペイン表示時に同一フレームで最大4回構築していた。表示内容・順序・クリック時の挙動は不変。検証: `cargo check -p arke-app --tests` 成功、`tests_home_favorites` 8 passed（3 ignored）。指摘5は後続コミットで修正。

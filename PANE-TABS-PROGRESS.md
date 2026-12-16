@@ -434,3 +434,19 @@ the dragged position; with Home shown in the left pane the right pane stayed usa
 Screenshots `arke-perf-fix-{drag,restart,home-right}.png` are on the Samba share
 (chmod 644). Arke was closed and its container test files removed; the container
 itself was already running and was left running.
+
+## Perf fixes 4–5 (2026-12-16, audit follow-up)
+
+Scope: findings 4–5 of `arke-perf-audit-20261216.md` only; findings 6–8 untouched.
+Behaviour (Home display in either/both panes, favorites order/clicks, API JSON) unchanged.
+
+4. **Home in both panes rebuilt the favorites up to 4× per frame.** The paint-time
+   `home_follow_navigation` + `home_sync_favorite_images` pair (`render.rs:70`) is
+   now one merged sync, `home_sync` (`home_page.rs:530`, entered via
+   `home_paint_sync` at paint and `home_follow_navigation` from the navigation
+   event): per shown Home it builds `sidebar_favorites` once from its owning tab's
+   `places` (still per owner_view — the `places` Arcs may differ per tab) and
+   shares that list between the locations/favorites update and the favorite-icon
+   sync, instead of building it again for the icons. `home_sync_favorite_images`
+   is gone. Tests: `cargo check -p arke-app --tests` passes; `tests_home_favorites`
+   8 passed (3 ignored). Finding 5 follows in its own commit.

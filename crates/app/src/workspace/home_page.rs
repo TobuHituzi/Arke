@@ -512,7 +512,22 @@ impl Workspace {
     /// Called before paint: closes each Home once its tab is gone or has navigated elsewhere.
     /// Also follows drive changes of each Home shown in its pane column (a Home in a background
     /// tab catches up when its tab shows again).
-    pub(super) fn home_follow_navigation(&mut self, cx: &mut App) {
+    pub(super) fn home_follow_navigation(&mut self, cx: &mut Context<Self>) {
+        self.home_sync(None, cx);
+    }
+
+    /// The paint-time Home sync: [`Self::home_follow_navigation`] plus, for each Home shown,
+    /// the custom icons of its favorites (#274) at the size its cards draw them, asked of the
+    /// media cache each frame it is drawn (so it keeps them) as the sidebar's tiles ask for
+    /// theirs. None while the favorites are hidden. The favorites are built once per shown
+    /// Home here and shared by both halves (this used to build them twice per Home per
+    /// frame — up to four identical lists with Home in both panes); each Home still builds
+    /// its own from its owning tab's `places`, whose `Arc` may differ per tab.
+    pub(super) fn home_paint_sync(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.home_sync(Some(window), cx);
+    }
+
+    fn home_sync(&mut self, window: Option<&Window>, cx: &mut Context<Self>) {
         if self.pages.homes.is_empty() {
             return;
         }
@@ -545,33 +560,19 @@ impl Workspace {
         for (page, owner_view) in shown {
             let places = Arc::clone(&owner_view.read(cx).places);
             let favorites = sidebar_favorites(&places, cx);
+            let images = window.map(|window| {
+                self.home_favorite_images(&owner_view, &favorites, window.scale_factor(), cx)
+            });
             // This runs on every frame Home is shown: the settings are lent, not copied.
             page.update(cx, |home, cx| {
                 let settings = &SettingsStore::global(cx).read(cx).settings;
                 home.set_locations(places, &settings.net_places);
                 home.set_favorites(favorites);
                 home.set_names(&settings.place_names, rename.clone());
+                if let Some(images) = images {
+                    home.set_favorite_images(images, cx);
+                }
             });
-        }
-    }
-
-    /// Gives each Home page shown the custom icons of the favorites that have one (#274), at the
-    /// size its cards draw them, asked of the media cache each frame it is drawn (so it keeps
-    /// them) as the sidebar's tiles ask for theirs. None while the favorites are hidden.
-    pub(super) fn home_sync_favorite_images(&self, window: &Window, cx: &mut Context<Self>) {
-        let shown: Vec<_> = self
-            .pages
-            .homes
-            .iter()
-            .filter(|p| self.shows(&p.owner))
-            .filter_map(|p| self.owner_view(&p.owner).map(|view| (p.view.clone(), view)))
-            .collect();
-        for (page, owner_view) in shown {
-            let places = Arc::clone(&owner_view.read(cx).places);
-            let favorites = sidebar_favorites(&places, cx);
-            let images =
-                self.home_favorite_images(&owner_view, &favorites, window.scale_factor(), cx);
-            page.update(cx, |home, cx| home.set_favorite_images(images, cx));
         }
     }
 
