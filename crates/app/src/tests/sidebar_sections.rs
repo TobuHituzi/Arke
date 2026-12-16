@@ -250,10 +250,8 @@ fn sections_collapse_independently(cx: &mut TestAppContext) {
         current(cx).collapsed_sections,
         vec![SidebarSection::Network]
     );
-    // The tabs don't collapse.
-    let at = bounds(cx, "tabs-header").center();
-    click(cx, at);
-    assert!(drawn(cx, "sidebar-tabs-frame"));
+    // The tabs aren't a sidebar section any more (always on top): no heading to collapse.
+    assert!(!drawn(cx, "tabs-header"));
     assert_eq!(
         current(cx).collapsed_sections,
         vec![SidebarSection::Network]
@@ -358,183 +356,13 @@ fn the_home_row_casts_a_shadow_only_when_scrolled(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "sidebar-scroll-shadow"), "back at the top");
 }
 
-/// Opens a tab for each of `p00` on, `count` of them, the last one active.
-fn open_tabs(ws: &Entity<Workspace>, cx: &mut VisualTestContext, count: usize) {
-    for i in 0..count {
-        let path = format!(r"C:\w\p{i:02}");
-        ws.update_in(cx, |ws, window, cx| {
-            let at = ws.tab_views().count();
-            ws.open_tab(PathBuf::from(&path), at, true, window, cx);
-        });
-        let view = ws.update(cx, |ws, _| ws.active_view().clone());
-        wait_until(cx, &view, "load", loaded(&path));
-    }
-    refresh(cx);
-}
 
-/// Tab `ix` is drawn with its whole height inside the vertical tab list.
-fn tab_shown(cx: &mut VisualTestContext, ix: usize) -> bool {
-    let list = bounds(cx, "sidebar-tabs-frame");
-    let id: &'static str = Box::leak(format!("tab-{ix}").into_boxed_str());
-    cx.debug_bounds(id)
-        .is_some_and(|b| b.top() >= list.top() - px(1.) && b.bottom() <= list.bottom() + px(1.))
-}
 
-/// A spot on the tab list's scrollbar, near the bottom: right of the tabs, short of the sidebar's
-/// edge.
-fn tab_track(cx: &mut VisualTestContext) -> gpui::Point<Pixels> {
-    let list = bounds(cx, "sidebar-tabs-frame");
-    point(list.right() + px(2.), list.bottom() - px(8.))
-}
 
-fn tabs_scroll(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (Pixels, Pixels) {
-    ws.update(cx, |ws, cx| ws.sidebar().read(cx).tabs_scroll())
-}
 
-/// The vertical tabs get the file list's scrollbar once they don't fit, and only then: a press on
-/// its track below the thumb pages down (#323). The active tab is scrolled into view each time it
-/// changes.
-#[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn the_tab_list_has_a_scrollbar_once_full(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
-    // One tab: nothing to scroll, and nothing there takes the press.
-    let at = tab_track(cx);
-    click(cx, at);
-    assert_eq!(tabs_scroll(&ws, cx), (px(0.), px(0.)));
 
-    open_tabs(&ws, cx, 30);
-    let (overflow, offset) = tabs_scroll(&ws, cx);
-    assert!(overflow > px(0.), "the tabs don't fit");
-    assert!(offset < px(0.), "scrolled down");
-    assert!(tab_shown(cx, 30), "to the active tab, the last one");
 
-    ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
-    refresh(cx);
-    assert!(tab_shown(cx, 0), "back up to the first once it is active");
-    assert!(tabs_scroll(&ws, cx).1 > px(-0.5));
 
-    let at = tab_track(cx);
-    click(cx, at);
-    assert!(tabs_scroll(&ws, cx).1 < px(-40.), "paged down");
-    assert!(!tab_shown(cx, 0));
-    // The active tab didn't change, so it isn't scrolled back to.
-    refresh(cx);
-    assert!(!tab_shown(cx, 0), "stays where it was paged to");
-}
-
-/// The wheel turned `notches` over the tab stack (up is positive: earlier tabs).
-fn wheel_on_stack(cx: &mut VisualTestContext, notches: f32) {
-    let at = bounds(cx, "tab-stack").center();
-    cx.simulate_event(gpui::ScrollEvent {
-        position: at,
-        delta: gpui::ScrollDelta::Lines(point(0., notches)),
-        ..gpui::ScrollEvent::default()
-    });
-    cx.run_until_parked();
-    refresh(cx);
-}
-
-/// With too little room for two tabs, the vertical tabs become a stack (#318): one card, the
-/// count by the heading, so the places above keep their room. The wheel over it turns the
-/// cards without switching; a click on the card switches to the tab it shows; leaving it shows
-/// the active tab again; its arrow lists every tab. With room again the list comes back.
-#[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn the_tabs_stack_when_the_sidebar_is_short(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
-    open_tabs(&ws, cx, 6);
-    let active = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.active_ix());
-    assert_eq!(active(cx), 6);
-    assert!(!drawn(cx, "tab-stack"), "room for all of them");
-    assert!(!drawn(cx, "tabs-count"));
-
-    // Shorter and shorter, until the tabs have less room than two rows.
-    let mut height = 900.;
-    while !drawn(cx, "tab-stack") {
-        height -= 20.;
-        assert!(
-            height > 200.,
-            "the tabs stack before the window is this short"
-        );
-        cx.simulate_resize(gpui::size(px(1200.), px(height)));
-        refresh(cx);
-    }
-    assert!(drawn(cx, "tabs-count"), "the count is by the heading");
-    assert!(drawn(cx, "tab-6"), "the card is the active tab");
-    assert!(!drawn(cx, "tab-5"), "and the only one drawn");
-
-    // The wheel up two notches: two tabs back, without switching.
-    wheel_on_stack(cx, 1.);
-    wheel_on_stack(cx, 1.);
-    assert!(drawn(cx, "tab-4"));
-    assert_eq!(active(cx), 6, "only turned, not switched");
-    // Down past the last: it stops there.
-    for _ in 0..4 {
-        wheel_on_stack(cx, -1.);
-    }
-    assert!(drawn(cx, "tab-6"));
-
-    // Leaving puts the active tab back on top.
-    wheel_on_stack(cx, 1.);
-    assert!(drawn(cx, "tab-5"));
-    let away = bounds(cx, "sidebar-places-frame").center();
-    cx.simulate_mouse_move(away, None, Modifiers::none());
-    refresh(cx);
-    assert!(drawn(cx, "tab-6"), "the active tab again");
-
-    // A click on the card shown switches to it.
-    wheel_on_stack(cx, 1.);
-    wheel_on_stack(cx, 1.);
-    let card = bounds(cx, "tab-4");
-    click(cx, point(card.left() + px(30.), card.center().y));
-    assert_eq!(active(cx), 4, "switched to the tab the card showed");
-    assert!(drawn(cx, "tab-4"));
-
-    // The arrow lists them all.
-    let more = bounds(cx, "tab-stack-more").center();
-    click(cx, more);
-    assert_eq!(labels(cx).map(|l| l.len()), Some(7), "every tab");
-    cx.simulate_keystrokes("escape");
-    refresh(cx);
-
-    // Room again: the list is back.
-    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
-    refresh(cx);
-    assert!(!drawn(cx, "tab-stack"));
-    assert!(!drawn(cx, "tabs-count"));
-    assert!(tab_shown(cx, 4));
-}
-
-/// The sidebar gets short (a smaller window, places that come in as Arke starts) while the active
-/// tab's highlight is on its way to a tab just switched to: on the stack's card it is there at
-/// once, or the card would have none from then on (#1588).
-#[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn tabs_stacked_while_the_highlight_moves_keep_it(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
-    open_tabs(&ws, cx, 1);
-    let mut height = 900.;
-    while !drawn(cx, "tab-stack") {
-        height -= 20.;
-        assert!(height > 200., "the tabs stack before that");
-        cx.simulate_resize(gpui::size(px(1200.), px(height)));
-        refresh(cx);
-    }
-    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
-    refresh(cx);
-    assert!(!drawn(cx, "tab-stack"));
-
-    crate::motion::force_for_test(true);
-    ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
-    cx.run_until_parked();
-    cx.simulate_resize(gpui::size(px(1200.), px(height)));
-    refresh(cx);
-    let glide = ws.update(cx, |ws, cx| ws.sidebar().read(cx).tab_glide());
-    crate::motion::force_for_test(false);
-    assert!(drawn(cx, "tab-stack"));
-    assert_eq!(glide, None, "the highlight is on the card");
-}
 
 fn right_click(cx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
     cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
@@ -574,13 +402,21 @@ fn heading_menu(hide: &str, up: bool, down: bool) -> Vec<String> {
 
 /// Brings the hidden section `name` back from the menu of `from` (a heading, or the sidebar's
 /// empty space): "Show hidden items ›", then its row in the submenu.
-fn show_again(ws: &Entity<Workspace>, cx: &mut VisualTestContext, from: &str, name: &str) {
+/// A point in the sidebar's empty space: near the bottom of the places frame, below the last
+/// row (with the tabs gone from the sidebar, the places fill it, so the free end div alone
+/// has no height to click).
+fn empty_space_point(cx: &mut VisualTestContext) -> gpui::Point<Pixels> {
+    let frame = bounds(cx, "sidebar-places-frame");
+    point(frame.center().x, frame.bottom() - px(8.))
+}
+
+fn show_again(ws: &Entity<Workspace>, cx: &mut VisualTestContext, _from: &str, name: &str) {
     let show = t!("layout.show_hidden").into_owned();
     refresh(cx);
-    let at = bounds(cx, from).center();
+    let at = empty_space_point(cx);
     right_click(cx, at);
     let rows = labels(cx).expect("a menu");
-    assert!(rows.contains(&show), "{from}: {rows:?}");
+    assert!(rows.contains(&show), "{rows:?}");
     pick(ws, cx, &show);
     let rows = labels(cx).expect("the hidden items, in a submenu");
     assert!(rows.iter().any(|r| r == name), "{name} in {rows:?}");
@@ -635,7 +471,7 @@ fn sections_hide_from_their_heading_and_come_back(cx: &mut TestAppContext) {
 
     // The empty space's menu: the hidden ones are a list of their own, and the sections can be
     // reset (R-12).
-    let at = bounds(cx, "tab-list-end").center();
+    let at = empty_space_point(cx);
     right_click(cx, at);
     assert_eq!(
         menu(&ws, cx),
@@ -659,7 +495,7 @@ fn sections_hide_from_their_heading_and_come_back(cx: &mut TestAppContext) {
     assert!(drawn(cx, "this-pc-header"), "back");
     assert!(menu(&ws, cx).is_none(), "the menu closed");
 
-    show_again(&ws, cx, "tab-list-end", &favorites);
+    show_again(&ws, cx, "sidebar-space", &favorites);
     assert!(current(cx).hidden_sections.is_empty());
     assert!(
         drawn(cx, "pin-list-label") && drawn(cx, "pin-row-0") && drawn(cx, "tile-slot-0"),
@@ -679,7 +515,7 @@ fn show_hidden_items_opens_on_hover(cx: &mut TestAppContext) {
     let show = t!("layout.show_hidden").into_owned();
     let this_pc = t!("sidebar.this_pc").into_owned();
 
-    let at = bounds(cx, "tab-list-end").center();
+    let at = empty_space_point(cx);
     right_click(cx, at);
     let before = menu(&ws, cx).expect("the empty space's menu is open");
     assert_eq!(before.first(), Some(&show), "{before:?}");
@@ -711,7 +547,7 @@ fn show_hidden_items_opens_on_hover(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(menu(&ws, cx).is_none(), "the menu closed");
-    let at = bounds(cx, "tab-list-end").center();
+    let at = empty_space_point(cx);
     right_click(cx, at);
     side_menus::hover_row(cx, 0, Duration::from_millis(50));
     side_menus::hover_row(cx, 1, Duration::from_millis(300));
@@ -742,7 +578,7 @@ fn home_hides_only_its_row(cx: &mut TestAppContext) {
     assert!(drawn(cx, "tile-slot-0"), "the tiles stay");
     assert!(drawn(cx, "pin-row-0"), "the list stays");
 
-    show_again(&ws, cx, "tab-list-end", &home);
+    show_again(&ws, cx, "sidebar-space", &home);
     assert!(current(cx).hidden_sections.is_empty());
     assert!(drawn(cx, "open-home") && drawn(cx, "tile-slot-0"));
 }
@@ -802,7 +638,7 @@ fn the_recycle_bin_comes_back_from_the_sidebars_menu(cx: &mut TestAppContext) {
     pick(&ws, cx, &hide_label("recycle.title"));
     assert!(!current(cx).recycle_pinned);
     assert!(!drawn(cx, "recycle-drop"));
-    show_again(&ws, cx, "tab-list-end", &recycle);
+    show_again(&ws, cx, "sidebar-space", &recycle);
     let settings = current(cx);
     assert!(settings.recycle_pinned);
     assert!(
@@ -848,13 +684,13 @@ fn network_hides_and_comes_back(cx: &mut TestAppContext) {
 
     let at = bounds(cx, "network-header").center();
     right_click(cx, at);
-    assert_eq!(menu(&ws, cx), Some(heading_menu(&hide, true, true)));
+    assert_eq!(menu(&ws, cx), Some(heading_menu(&hide, true, false)));
     pick(&ws, cx, &hide);
     assert_eq!(current(cx).hidden_sections, vec![SidebarSection::Network]);
     assert!(!drawn(cx, "network-header"), "gone, heading and all");
     assert!(drawn(cx, "this-pc-header"), "This PC stays");
 
-    show_again(&ws, cx, "tab-list-end", &network);
+    show_again(&ws, cx, "sidebar-space", &network);
     assert!(current(cx).hidden_sections.is_empty());
     assert!(drawn(cx, "network-header"), "back");
 }
@@ -972,12 +808,7 @@ fn section_headings_have_an_icon_and_follow_the_density(cx: &mut TestAppContext)
     let (_ws, cx) = window(cx);
     change(cx, |st| st.pinned = vec![p("c")]);
     refresh(cx);
-    let headings = [
-        "pin-list-label",
-        "this-pc-header",
-        "network-header",
-        "tabs-header",
-    ];
+    let headings = ["pin-list-label", "this-pc-header", "network-header"];
     for density in [Density::Compact, Density::Standard, Density::Comfortable] {
         change(cx, move |st| st.density = density);
         refresh(cx);
@@ -1053,7 +884,7 @@ fn the_shelf_hides_and_comes_back(cx: &mut TestAppContext) {
     assert!(drawn(cx, "this-pc-header"), "the other sections stay");
     assert_eq!(held_count(cx), 2, "what it holds stays");
 
-    show_again(&ws, cx, "tab-list-end", &shelf);
+    show_again(&ws, cx, "sidebar-space", &shelf);
     assert!(current(cx).hidden_sections.is_empty());
     assert!(drawn(cx, "shelf-row"), "back");
     assert_eq!(held_count(cx), 2);
@@ -1078,18 +909,12 @@ fn the_shelf_and_favorites_hide_apart(cx: &mut TestAppContext) {
 /// #686: Home at the top and Settings at the bottom start where the headings and the tabs do, so
 /// their icons and text sit on the same line down the whole sidebar.
 #[gpui::test]
-fn home_and_settings_line_up_with_the_headings_and_tabs(cx: &mut TestAppContext) {
+fn home_and_settings_line_up_with_the_headings(cx: &mut TestAppContext) {
     let (_ws, cx) = window(cx);
     change(cx, |st| st.pinned = vec![p("c")]);
     refresh(cx);
     let edge = bounds(cx, "pin-list-label").left();
-    for id in [
-        "open-home",
-        "open-settings",
-        "this-pc-header",
-        "tabs-header",
-        "tab-0",
-    ] {
+    for id in ["open-home", "open-settings", "this-pc-header"] {
         assert_eq!(
             bounds(cx, id).left(),
             edge,
