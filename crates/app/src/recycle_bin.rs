@@ -96,9 +96,9 @@ actions!(
 const CONTEXT: &str = "RecycleBin";
 /// The key context of the error message while the keyboard is on its Close (#795).
 const TOAST_CONTEXT: &str = "RecycleToast";
-/// Hide the original location column below this window width
+/// Hide the original location column below this page (pane column) width.
 fn from_column_from() -> gpui::Pixels {
-    crate::theme::scaled_px(980.)
+    crate::theme::scaled_px(720.)
 }
 
 pub(crate) fn bind_keys(cx: &mut App) {
@@ -333,6 +333,11 @@ pub(crate) struct RecycleBin {
     media: Option<Entity<crate::media::MediaStore>>,
     /// The window's display scale, as the last frame saw it (what icons are asked at).
     scale: f32,
+    /// How wide the pane column showing the page is, as the workspace last drew it: the
+    /// original-location column shows only when the column has room for it. `None` before
+    /// the workspace first draws the page (or for the ask-only dialog), when the window's
+    /// content width stands in.
+    available_w: Option<Pixels>,
 }
 
 /// A selection rectangle dragged over the list, like the file list's (`explorer/marquee.rs`): Ctrl
@@ -568,9 +573,25 @@ impl RecycleBin {
             _redraw: redraw,
             media,
             scale: 1.,
+            available_w: None,
         };
         this.reload(cx);
         this
+    }
+
+    /// The width of the pane column the page is drawn in, as the workspace drew it last
+    /// (see the field). Set every frame the page is shown.
+    pub(crate) fn set_available_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        if self.available_w != Some(width) {
+            self.available_w = Some(width);
+            cx.notify();
+        }
+    }
+
+    /// The width the page is fitted to (see [`Self::set_available_width`]).
+    fn column_w(&self, window: &Window) -> Pixels {
+        self.available_w
+            .unwrap_or_else(|| window.viewport_size().width - crate::theme::sidebar_width())
     }
 
     /// The restore or permanent delete running now, from this page or an earlier one.
@@ -1638,7 +1659,7 @@ impl RecycleBin {
         self.sync_menu_keys(window, cx);
         self.sync_ask_keys(window, cx);
         self.sync_failure_keys(window, cx);
-        let wide = window.viewport_size().width >= from_column_from();
+        let wide = self.column_w(window) >= from_column_from();
         let body = if let Some(error) = self.error.clone().filter(|_| self.items.is_empty()) {
             message(Icon::Trash, error, None)
         } else if self.shows_loading() {

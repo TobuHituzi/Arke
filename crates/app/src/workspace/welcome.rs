@@ -129,6 +129,10 @@ pub(crate) struct WelcomePage {
     /// The sidebar's places, for telling which pins are favorites already.
     places: Arc<[Place]>,
     _redraw: Vec<Subscription>,
+    /// How wide the pane column showing the page is, as the workspace last drew it: the
+    /// page's padding and its tiles' and summary cells' widths are fitted to it. `None`
+    /// before the workspace first draws the page, when the full-width sizes apply.
+    available_w: Option<gpui::Pixels>,
 }
 
 /// What the page asks of the window.
@@ -188,6 +192,39 @@ impl WelcomePage {
             scroll: ScrollHandle::new(),
             places,
             _redraw: crate::redraw::follow(crate::redraw::Stores::SETTINGS, cx),
+            available_w: None,
+        }
+    }
+
+    /// The width of the pane column the page is drawn in, as the workspace drew it last
+    /// (see the field). Set every frame the page is shown, so dragging the divider or
+    /// resizing the window refits the page next frame.
+    pub(crate) fn set_available_width(&mut self, width: gpui::Pixels, cx: &mut Context<Self>) {
+        if self.available_w != Some(width) {
+            self.available_w = Some(width);
+            cx.notify();
+        }
+    }
+
+    /// The page's side padding for the column it is drawn in: the usual 32px, halved in
+    /// a narrow column (below 560px, as Home's and Settings' are).
+    fn pad(&self) -> gpui::Pixels {
+        match self.available_w {
+            Some(w) if w < crate::theme::scaled_px(560.) => theme::s_16(),
+            _ => theme::s_32(),
+        }
+    }
+
+    /// A tile size fitted to the column: the tile's own width, or the width the section
+    /// it sits in leaves it (the page padding and the section's own padding taken off),
+    /// whichever is narrower — so a tile is never wider than its section.
+    fn tile_size(&self, (w, h): (f32, f32)) -> (f32, f32) {
+        match self.available_w {
+            Some(avail) => {
+                let inner = (avail - self.pad() * 2. - theme::s_16() * 2.).max(px(0.));
+                (w.min(f32::from(inner)), h)
+            }
+            None => (w, h),
         }
     }
 
@@ -478,7 +515,7 @@ impl Render for WelcomePage {
                     _ => {}
                 }
             }))
-            .px(theme::s_32())
+            .px(self.pad())
             .pt(theme::s_24())
             .pb(theme::s_32())
             .flex()
@@ -606,13 +643,18 @@ impl WelcomePage {
             t!("welcome.sum_connect"),
             t!(onboarding::SUM_PINS),
         ];
+        // A cell is never narrower than the page leaves it, however narrow the column.
+        let cell_min = match self.available_w {
+            Some(w) => theme::scaled_px(300.).min((w - self.pad() * 2.).max(px(0.))),
+            None => theme::scaled_px(300.),
+        };
         let cells = Section::ALL
             .into_iter()
             .zip(titles)
             .zip([source, look, connect, pins])
             .enumerate()
             .map(|(ix, ((section, title), (value, sub)))| {
-                summary_cell(ix, section, (title, value, sub), cx)
+                summary_cell(ix, section, (title, value, sub), cell_min, cx)
             });
         div()
             .flex()
@@ -688,20 +730,21 @@ impl WelcomePage {
         let (focus, (focused, keys)) = self.held(Group::Source, window);
         let page = cx.weak_entity();
         let on_pick = picks(&page, &SOURCES, |p, source| p.source = source);
+        let tile = self.tile_size(SOURCE_TILE);
         let tiles = SOURCES
             .iter()
             .enumerate()
             .map(|(ix, &source)| {
                 let selected = picked == source;
                 let preview = match source {
-                    Some(source) => source_preview(source, SOURCE_TILE),
-                    None => tabs_preview(TabLayout::Vertical, SOURCE_TILE),
+                    Some(source) => source_preview(source, tile),
+                    None => tabs_preview(TabLayout::Vertical, tile),
                 };
                 panel::tile_with(
                     ("welcome-source", ix),
                     source_name(source).into_owned(),
                     selected,
-                    SOURCE_TILE,
+                    tile,
                     preview.into_any_element(),
                     (focused && selected, keys && selected),
                     Rc::clone(&on_pick[ix]),
@@ -788,7 +831,7 @@ impl WelcomePage {
         let (theme_focus, theme_held) = self.held(Group::Theme, window);
         let mut body = div().flex().flex_col().gap(theme::s_16()).child(labelled(
             t!("settings.theme"),
-            panel::theme_tiles(s, &theme_focus, theme_held, THEME_TILE),
+            panel::theme_tiles(s, &theme_focus, theme_held, self.tile_size(THEME_TILE)),
         ));
         if theme::mica_available() {
             let options = [
@@ -883,6 +926,7 @@ impl WelcomePage {
         window: &Window,
     ) -> AnyElement {
         let (focus, (focused, keys)) = self.held(group, window);
+        let tile = self.tile_size(SMALL_TILE);
         let tiles = options
             .iter()
             .zip(labels)
@@ -893,8 +937,8 @@ impl WelcomePage {
                     (id, ix),
                     label.to_string(),
                     selected,
-                    SMALL_TILE,
-                    preview(value, SMALL_TILE).into_any_element(),
+                    tile,
+                    preview(value, tile).into_any_element(),
                     (focused && selected, keys && selected),
                     Rc::clone(&on_pick[ix]),
                 )
@@ -1027,6 +1071,7 @@ fn summary_cell(
     ix: usize,
     section: Section,
     (title, value, sub): (Cow<'static, str>, String, String),
+    min_w: gpui::Pixels,
     cx: &Context<WelcomePage>,
 ) -> AnyElement {
     let spoken = format!("{title}: {value}. {sub}");
@@ -1035,7 +1080,7 @@ fn summary_cell(
         .debug_selector(move || format!("welcome-summary-{ix}"))
         .a11y(gpui::Role::Group, spoken)
         .flex_1()
-        .min_w(theme::scaled_px(300.))
+        .min_w(min_w)
         .p(theme::s_12())
         .flex()
         .flex_col()
@@ -1582,7 +1627,8 @@ impl Workspace {
 
     /// The welcome page for pane `side`'s column, or `None` when its active tab doesn't show
     /// it. The column already carries the pane's tab strip and the window's title row (with the
-    /// window buttons), so the page keeps only its own header row over its paper.
+    /// window buttons), so the page keeps only its own header row over its paper. The page
+    /// is told the column's width so its padding, tiles and summary cells fit it.
     pub(super) fn render_welcome_page(
         &self,
         side: usize,
@@ -1594,6 +1640,9 @@ impl Workspace {
             .welcome
             .as_ref()
             .filter(|p| self.shows_at(&p.owner, side))?;
+        let avail = (self.pane_width_hint(side) - theme::paper_gap()).max(px(0.));
+        page.view
+            .update(cx, |page, cx| page.set_available_width(avail, cx));
         let top_bar = div()
             .h(theme::h_bar())
             .flex_none()

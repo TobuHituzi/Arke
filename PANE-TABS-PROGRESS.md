@@ -7,8 +7,8 @@ Base: bed81cd (v0.13.1), branch `pane-tabs`. Design canon:
 Model: `Workspace { panes: [PaneGroup; 2], focused, ratio, synced, compare }`,
 `PaneGroup { tabs: Vec<Tab>, active }`, new `Tab` = old `Pane` + id/pinned/name.
 Fixed 2 panes, always visible (stage 2). Pages render in their owning pane's column
-(stage 5 step 1); Home's and Settings' layouts are fitted to half width (steps 2–3),
-the other pages' are not yet (steps 4–5).
+(stage 5 step 1); every page's layout is fitted to half width (steps 2–4). Step 5
+(focus ring, preview, drop zones, remaining test rewrites) is all that is left.
 Last tab in a pane: closing it replaces it with a home-folder tab in that pane;
 the window only closes when the last tab of *both* panes is closed (existing
 `LastTabAction` then applies). Sidebar vertical tabs, title-bar tabs and
@@ -243,6 +243,42 @@ after the work (per global /tmp rule); the extracted root is rebuildable from
   **1648 passed, 2 failed, 565 skipped** — only the two What's New card-width
   tests remain (step 4).
 
+### Stage 5 step 4 — Recycle / What's New / Welcome / Workspaces at half width (done)
+
+Per page, all told the pane column's width by the workspace each frame it is shown
+(`set_available_width`, as Home/Settings in steps 2–3; the column less the paper's
+right margin):
+- **Recycle Bin**: the "Original location" column now shows by column width
+  (≥720px page width, was ≥980px window) instead of window width, so it no longer
+  squeezes the name to nothing in a half-width pane; Deleted/Size keep their
+  resizable widths and the name truncates. Its header row is column-fit like
+  Home's/Settings' (title, drag, search at 45% of the column clamped 120–600px,
+  pin button), replacing the last `page_title_middle` user — the helper and the
+  `PathBoxSlot` title-search recording (`title_search_place`/`TitlePlace`) are
+  removed with it, since every page now sizes its search to its column.
+- **What's New**: the page already measured its own column to lay out its cards;
+  it now also starts from the workspace's width hint instead of the window's
+  (no wide-layout flash in a pane), halves its side padding below a 560px
+  column, and never lets a small card's minimum width (200px) exceed the page
+  width. The two card tests' windows were resized so the column is as wide /
+  middle / narrow in turn as the full window was before (2200/1700/720px and
+  1700/800px).
+- **Welcome**: padding halves below a 560px column; summary cells' 300px minimum
+  shrinks to the page width; source/theme/material/density/tab tiles are clamped
+  to the width their section leaves them (previews drawn at the clamped size).
+- **Workspaces**: checked, no code change — it is not a tab page but the saved
+  workspaces Dialog (520px, `max_w_full`, fluid rows), already responsive; a new
+  test pins its row inside a 640px window.
+- Tests: `cargo check -p arke-app --tests` passes. New tests:
+  `the_bins_from_column_follows_the_pane_width`,
+  `the_welcome_page_fits_the_pane_column`,
+  `the_workspaces_panel_fits_a_narrow_window`. Serial subsets green: recycle_bin
+  (20), tests_onboarding (17), workspaces_more (5), page_filter (6); whats_new
+  (21 passed serially, `settings_about_shows_it_and_turns_it_off` fails only in a
+  shared process as it has since step 1 — it passes alone and under nextest).
+  Full lib suite under cargo-nextest: **1653 passed, 0 failed, 565 skipped** —
+  the first fully green run since stage 5 began; every page now fits its column.
+
 ## Verification (final)
 
 - `cargo check -p arke-app` and `--tests` pass; `cargo build -p arke-app` links (3m44s here,
@@ -260,11 +296,15 @@ after the work (per global /tmp rule); the extracted root is rebuildable from
 
 ## Known gaps / follow-ups
 
-- Stage 5 steps 4–5 not done: Recycle/What's New/Welcome/Workspaces half-width
-  layouts (the 2 remaining nextest failures above), then the F6/focus ring, shared
-  preview while a page is focused, tab drop on a page column, and the remaining page
-  test rewrites. Steps 1–3 (above) put the pages in their pane columns and fitted
-  Home and Settings.
+- Stage 5 step 5 not done: the F6/focus ring over a page in one pane (the other
+  pane's list is still out of the ring while the focused pane shows a page), the
+  shared preview while a page is focused, the tab drop zone on a page column
+  (the cross-pane overlay already covers it; its semantics there are step 5's to
+  confirm), and the remaining page test rewrites/new tests that the other pane
+  stays operable. Steps 1–4 (above) put the pages in their pane columns and
+  fitted every page's layout to it. `settings_about_shows_it_and_turns_it_off`
+  also still fails serially in a shared process (passes alone and under
+  nextest), as it has since step 1.
 - The new access-key letters (`access.copy_to_peer` = Y, `access.move_to_peer` = V) and the
   `tabs.drop_other_pane` sentence are English-chosen in every locale; localize them properly.
 - `ctx.split_on`/`ctx.split_off` strings remain for now-unreachable states.
@@ -277,4 +317,4 @@ after the work (per global /tmp rule); the extracted root is rebuildable from
   `libfontconfig-dev`, `libgio-2.0-dev` and `libxkbcommon-x11-dev`, broken `.so`
   symlinks repointed at the system runtimes, `ARKE_UNPORTED=1`) and deleted them again
   after verification, rebuildable the same way from `apt-get download`. Step 2
-  recreated and re-deleted them the same way. Step 3 did the same.
+  recreated and re-deleted them the same way. Steps 3–4 did the same.

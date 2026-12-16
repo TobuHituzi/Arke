@@ -482,10 +482,10 @@ fn press_moved(
     window.start_window_move();
 }
 
-/// The box in the Settings title bar, drawn like the folder search box. It fills the slot it is
-/// put in: as wide as a folder tab's path box with the tabs in the title bar
-/// (`explorer::page_search_row`), as the other pages' in their title row otherwise
-/// (`workspace::title_bar`, `page_title_middle`).
+/// The box in the Settings header row, drawn like the folder search box. It fills the slot
+/// it is put in: as wide as a folder tab's path box with the tabs in the title bar
+/// (`explorer::page_search_row`), sized to the pane column otherwise (the same slot the
+/// other pages' header rows give theirs).
 pub(super) fn search_box(
     search: &Search,
     window: &Window,

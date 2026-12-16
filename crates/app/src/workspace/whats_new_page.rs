@@ -108,6 +108,11 @@ pub(crate) struct WhatsNewPage {
     /// How wide the page's column was last drawn, which decides how the cards are laid out; zero
     /// before the first frame.
     width: Pixels,
+    /// How wide the pane column showing the page is, as the workspace last drew it: the
+    /// first frame's card layout starts from it instead of the window's width (the page
+    /// then measures itself exactly, as it always has). `None` before the workspace first
+    /// draws the page.
+    hint_w: Option<Pixels>,
     /// Sections shown open: the first one, or under its cards, its other changes once clicked.
     expanded: BTreeSet<usize>,
     /// The welcome page's entry is on the page (once, after the first update that has it, for
@@ -204,6 +209,7 @@ impl WhatsNewPage {
             sections,
             pictures,
             width: Pixels::ZERO,
+            hint_w: None,
             expanded,
             guide,
             focus: cx.focus_handle(),
@@ -443,6 +449,24 @@ impl WhatsNewPage {
         )
     }
 
+    /// The width of the pane column the page is drawn in, as the workspace drew it last
+    /// (see the field). Set every frame the page is shown.
+    pub(crate) fn set_available_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        if self.hint_w != Some(width) {
+            self.hint_w = Some(width);
+            cx.notify();
+        }
+    }
+
+    /// The page's side padding for the column it is drawn in: the usual 32px, halved in
+    /// a narrow column (below 560px, as Home's and Settings' are).
+    fn pad(&self) -> Pixels {
+        match self.hint_w {
+            Some(w) if w < crate::theme::scaled_px(560.) => theme::s_16(),
+            _ => theme::s_32(),
+        }
+    }
+
     /// The widest the page's column gets: wider with the cards' pictures than for text alone.
     fn max_width(&self) -> Pixels {
         if self.pictures.iter().any(Option::is_some) {
@@ -507,6 +531,9 @@ impl WhatsNewPage {
                 )
                 .into_any_element();
         }
+        // Never wider than the page itself: in a column narrower than a small card the
+        // cards take the column's width, one per row, instead of running past it.
+        let min = gpui::px(SMALL_CARD_MIN).min(self.width);
         let mut cards =
             (0..highlights.len()).map(|i| card(i, if i == 0 { first } else { Look::Under }));
         let large = cards.next();
@@ -514,7 +541,7 @@ impl WhatsNewPage {
             .map(|card| {
                 div()
                     .flex_1()
-                    .min_w(gpui::px(SMALL_CARD_MIN))
+                    .min_w(min)
                     .child(card)
                     .into_any_element()
             })
@@ -523,7 +550,6 @@ impl WhatsNewPage {
             // A second card alone keeps the size it has beside a third.
             small.push(div().flex_1().into_any_element());
         }
-        let min = gpui::px(SMALL_CARD_MIN);
         if small.len() == 3 && self.width < min * 3. + gap * 2. {
             // Two to a row: the last keeps the size of the two above it.
             small.push(div().flex_1().min_w(min).into_any_element());
@@ -895,9 +921,17 @@ impl Render for WhatsNewPage {
     )]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::redraw::drawing(cx.entity_id());
+        let pad = self.pad();
         if self.width == Pixels::ZERO {
-            // Not measured yet: about what it will be, so the cards don't change places.
-            let room = window.viewport_size().width - theme::sidebar_width() - theme::s_32() * 2.;
+            // Not measured yet: about what it will be (the pane column's width, as the
+            // workspace drew it, less this padding), so the cards don't change places
+            // when the measure below settles them.
+            let room = self
+                .hint_w
+                .map(|w| (w - pad * 2.).max(gpui::px(0.)))
+                .unwrap_or_else(|| {
+                    window.viewport_size().width - theme::sidebar_width() - pad * 2.
+                });
             self.width = room.min(self.max_width());
         }
         let drawn = self.width;
@@ -952,7 +986,7 @@ impl Render for WhatsNewPage {
             .child(
                 div()
                     .w_full()
-                    .px(theme::s_32())
+                    .px(pad)
                     .pt(theme::s_24())
                     .pb(theme::s_32())
                     .flex()
@@ -1322,7 +1356,9 @@ impl Workspace {
 
     /// What's new page for pane `side`'s column, or `None` when its active tab doesn't show
     /// it. The column already carries the pane's tab strip and the window's title row (with the
-    /// window buttons), so the page keeps only its own header row over its paper.
+    /// window buttons), so the page keeps only its own header row over its paper. The page
+    /// is told the column's width so its first frame's cards are laid out for the column
+    /// (`WhatsNewPage::set_available_width`); it then measures itself exactly, as before.
     pub(super) fn render_whats_new_page(
         &self,
         side: usize,
@@ -1334,6 +1370,9 @@ impl Workspace {
             .whats_new
             .as_ref()
             .filter(|p| self.shows_at(&p.owner, side))?;
+        let avail = (self.pane_width_hint(side) - theme::paper_gap()).max(gpui::px(0.));
+        page.view
+            .update(cx, |page, cx| page.set_available_width(avail, cx));
         let top_bar = div()
             .h(theme::h_bar())
             .flex_none()

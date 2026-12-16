@@ -556,3 +556,48 @@ fn the_whats_new_entry_shows_once(cx: &mut TestAppContext) {
     assert!(s.onboarding_offered && !s.onboarding_done);
     assert!(!welcome_tab(cx), "an update never opens the page");
 }
+
+/// The welcome page in a pane column (stage 5 step 4): its summary cells stay
+/// inside the column at a narrow window (stacked) and a wide one (two to a row),
+/// with the other pane drawn beside it throughout.
+#[gpui::test]
+fn the_welcome_page_fits_the_pane_column(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (_ws, cx) = start(cx);
+    first_run(cx);
+    assert!(shown(cx), "the welcome page is shown");
+    let check = |cx: &mut VisualTestContext| -> (gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>) {
+        let column = cx.debug_bounds("tab-strip-0").expect("the left pane is drawn");
+        let other = cx
+            .debug_bounds("tab-strip-1")
+            .expect("the right pane is drawn beside the page");
+        assert!(
+            other.left() >= column.right() - px(1.),
+            "the panes sit side by side: {column:?} {other:?}"
+        );
+        for (ix, selector) in ["welcome-summary-0", "welcome-summary-1"].into_iter().enumerate() {
+            let cell = cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("summary cell {ix} is drawn"));
+            assert!(
+                cell.left() >= column.left() && cell.right() <= column.right() + px(1.),
+                "summary cell {ix} at {cell:?} inside the column {column:?}"
+            );
+        }
+        let zero = cx.debug_bounds("welcome-summary-0").expect("drawn");
+        let one = cx.debug_bounds("welcome-summary-1").expect("drawn");
+        (zero, one)
+    };
+    check(cx);
+
+    cx.simulate_resize(size(px(800.), px(3000.)));
+    cx.run_until_parked();
+    let (zero, one) = check(cx);
+    assert!(one.top() > zero.top(), "stacked at narrow width: {zero:?} {one:?}");
+
+    cx.simulate_resize(size(px(1900.), px(3000.)));
+    cx.run_until_parked();
+    let (zero, one) = check(cx);
+    assert_eq!(zero.top(), one.top(), "one row at wide width: {zero:?} {one:?}");
+    assert!(one.left() > zero.left(), "beside each other: {zero:?} {one:?}");
+}

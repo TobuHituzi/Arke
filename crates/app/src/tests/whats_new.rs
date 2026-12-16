@@ -227,7 +227,9 @@ fn four_cards_fit_and_wrap_when_narrow(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
-    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(3000.)));
+    // The page is drawn in a pane column now: this window makes the column wide
+    // enough for the row of three the wide phase asserts.
+    cx.simulate_resize(gpui::size(gpui::px(1700.), gpui::px(3000.)));
     ws.update_in(cx, |ws, window, cx| {
         ws.open_whats_new(crate::workspace::whats_new_page::Mode::Browse, window, cx);
     });
@@ -254,7 +256,7 @@ fn four_cards_fit_and_wrap_when_narrow(cx: &mut TestAppContext) {
         "{large:?} {second:?}"
     );
 
-    cx.simulate_resize(gpui::size(gpui::px(720.), gpui::px(3000.)));
+    cx.simulate_resize(gpui::size(gpui::px(800.), gpui::px(3000.)));
     cx.run_until_parked();
     let [_, second, _, fourth] = cards(cx);
     assert!(
@@ -518,7 +520,9 @@ fn cards_with_pictures_follow_the_width(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
-    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(3000.)));
+    // The page is drawn in a pane column now: these windows make the column wide,
+    // middle and narrow in turn, as the full-window widths did before.
+    cx.simulate_resize(gpui::size(gpui::px(2200.), gpui::px(3000.)));
     ws.update_in(cx, |ws, window, cx| {
         ws.open_whats_new(crate::workspace::whats_new_page::Mode::Browse, window, cx);
     });
@@ -559,7 +563,7 @@ fn cards_with_pictures_follow_the_width(cx: &mut TestAppContext) {
         .map(|n| n.description().to_owned());
     assert_eq!(group.as_deref(), Some("First"), "no issue numbers");
 
-    cx.simulate_resize(gpui::size(gpui::px(1080.), gpui::px(3000.)));
+    cx.simulate_resize(gpui::size(gpui::px(1700.), gpui::px(3000.)));
     cx.run_until_parked();
     let [one, two, three, four] = drawn(cx, cards);
     assert!(near(two.top(), three.top()) && near(three.top(), four.top()));

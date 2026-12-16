@@ -573,8 +573,9 @@ fn the_bins_columns_can_be_resized(cx: &mut TestAppContext) {
         is_dir: false,
     }];
     let (_page, cx) = open_bin_page(cx, &shell);
-    // Wide enough for the Original location column.
-    cx.simulate_resize(gpui::size(px(1600.), px(900.)));
+    // Wide enough for the Original location column: the column it is drawn in is
+    // half the window now, so the window has to be this wide for the column to be.
+    cx.simulate_resize(gpui::size(px(2200.), px(900.)));
     // The bin is read on a thread of its own, and its columns show once it is listed: a busy CI
     // runner took longer than one `run_until_parked` for that.
     wait_screen(cx, "the Original location header", |cx| {
@@ -617,6 +618,56 @@ fn the_bins_columns_can_be_resized(cx: &mut TestAppContext) {
     });
     assert_eq!(saved, Some(f32::from(wider).round() as u16));
     cx.update(|_, cx| crate::prefs::set_width(Col::Location, None, cx));
+}
+
+/// The bin in a pane column (stage 5 step 4): the Original location column shows only
+/// when the column is wide enough for it, and the other columns stay inside the
+/// column either way.
+#[gpui::test]
+fn the_bins_from_column_follows_the_pane_width(cx: &mut TestAppContext) {
+    use gpui::px;
+    let shell = Arc::new(FakeShell::default());
+    *shell.recycled.lock() = vec![crate::shell::RecycledItem {
+        now: r"C:\$Recycle.Bin\S-1\$R000001".to_owned(),
+        name: "a.txt".to_owned(),
+        from: PathBuf::from(r"C:\o"),
+        deleted: Some(std::time::UNIX_EPOCH + Duration::from_secs(1)),
+        size: 1,
+        is_dir: false,
+    }];
+    let (_page, cx) = open_bin_page(cx, &shell);
+    // A pane column too narrow for the Original location column: it is hidden, and
+    // the Deleted and Size headers are inside the column.
+    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+    wait_screen(cx, "the Deleted header", |cx| {
+        cx.update(|window, _| window.refresh());
+        cx.debug_bounds("recycle-header-Deleted").is_some()
+    });
+    let column = cx.debug_bounds("tab-strip-0").expect("the left pane is drawn");
+    assert!(
+        cx.debug_bounds("recycle-header-From").is_none(),
+        "no room for the Original location column at this width"
+    );
+    for selector in ["recycle-header-Deleted", "recycle-header-Size"] {
+        let header = cx.debug_bounds(selector).expect("a header is drawn");
+        assert!(
+            header.left() >= column.left() && header.right() <= column.right() + px(1.),
+            "{selector} at {header:?} inside the column {column:?}"
+        );
+    }
+
+    // Wide enough again: the column returns, still inside the pane.
+    cx.simulate_resize(gpui::size(px(2200.), px(900.)));
+    wait_screen(cx, "the Original location header", |cx| {
+        cx.update(|window, _| window.refresh());
+        cx.debug_bounds("recycle-header-From").is_some()
+    });
+    let column = cx.debug_bounds("tab-strip-0").expect("the left pane is drawn");
+    let from = cx.debug_bounds("recycle-header-From").expect("drawn");
+    assert!(
+        from.left() >= column.left() && from.right() <= column.right() + px(1.),
+        "the From header at {from:?} inside the column {column:?}"
+    );
 }
 
 /// Scrolls the Recycle Bin's list to its end with the wheel.

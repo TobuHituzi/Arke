@@ -90,62 +90,15 @@ pub(crate) fn tabs_in_title_bar_of(settings: &crate::settings::Settings) -> bool
 /// Where the active pane's path box was drawn last, and its pane bar. The pages with a search box
 /// of their own (Settings, Home, the Recycle Bin) draw it as far into their first row as the path
 /// box is into the pane bar, with the tabs in the title bar ([`page_search_row`]): where a folder
-/// tab's path box is, however far the sidebar reaches now.
-/// And, with the tabs not in the title bar, where the active pane's search box was drawn last in
-/// the title row (`title`: its distance from the row's start and its width), where the pages put
-/// theirs in their own title row ([`title_search_place`]).
+/// tab's path box is, however far the sidebar reaches now. (With the tabs in their own row the
+/// pages size their search box to their pane column instead; see their header rows.)
 #[derive(Clone, Default)]
 struct PathBoxSlot {
     path: Rc<Cell<Bounds<Pixels>>>,
     bar: Rc<Cell<Bounds<Pixels>>>,
-    title: Rc<Cell<Option<TitlePlace>>>,
 }
 
 impl gpui::Global for PathBoxSlot {}
-
-/// Where a folder tab drew its search box in the title row, and how wide the row and the window
-/// were then.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct TitlePlace {
-    /// From the row's start.
-    inset: Pixels,
-    width: Pixels,
-    row: Pixels,
-    window: Pixels,
-}
-
-/// Where a page's own title row puts its search box: as far into the row (from where the page's
-/// name starts) and as wide as a folder tab's search box was drawn last, so switching between
-/// them leaves it in place. `None` before a folder's title row was drawn.
-///
-/// A window resized on a page since (maximized there) has a wider or narrower row than the
-/// folder's was: the box keeps to its middle as the folder's would, at the width the folder's
-/// would have at rest, rather than stay where the old row had it.
-pub(crate) fn title_search_place(window: &Window, cx: &gpui::App) -> Option<(Pixels, Pixels)> {
-    let place = cx.try_global::<PathBoxSlot>()?.title.get()?;
-    Some(place.resized(window.viewport_size().width))
-}
-
-impl TitlePlace {
-    /// The place in a window `window` wide, the row wider or narrower by as much.
-    fn resized(self, window: Pixels) -> (Pixels, Pixels) {
-        let grown = window - self.window;
-        if grown == px(0.) {
-            return (self.inset, self.width);
-        }
-        let rest = |row: Pixels| (row * SEARCH_SHARE).clamp(search_rest_min(), search_rest_max());
-        let row = (self.row + grown).max(px(0.));
-        let at_rest = (self.width - rest(self.row)).abs() < px(0.5);
-        let width = if at_rest { rest(row) } else { self.width };
-        let inset = self.inset + (grown - (width - self.width)) / 2.;
-        (inset.max(px(0.)), width)
-    }
-}
-
-/// How wide a page's name is drawn in its title row (strong, at the row's text size).
-pub(crate) fn title_name_width(name: &str, window: &Window) -> Pixels {
-    text_width(name, theme::fs_14(), theme::FW_STRONG, window)
-}
 
 /// Where a page's search box goes with the tabs in the title bar: its distance from the page's
 /// left edge and its width, those of the folder tab's path box in its pane bar as last drawn.
@@ -440,16 +393,6 @@ impl Explorer {
             let last = (middle.right() - width).max(middle.left());
             centered.clamp(middle.left(), last) - middle.left()
         });
-        // Where the pages put their search box in their own title row (`title_search_place`).
-        if let Some(lead) = lead {
-            let place = TitlePlace {
-                inset: middle.left() - row.left() + lead,
-                width,
-                row: row.size.width,
-                window: window.viewport_size().width,
-            };
-            cx.default_global::<PathBoxSlot>().title.set(Some(place));
-        }
         let mut controls: Vec<AnyElement> = Vec::new();
         controls.push(
             div()

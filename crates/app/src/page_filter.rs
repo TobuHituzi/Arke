@@ -377,9 +377,8 @@ impl Render for SearchBox {
     }
 }
 
-/// A page's search box in its title row, as wide as the folder's at rest.
-/// Before a folder's title row was drawn (`workspace::title_bar`, `page_title_middle`); the box
-/// fills it.
+/// A page's search box in the row it ends (Home's path row), as wide as the folder's at
+/// rest; the box fills it.
 pub(crate) fn title_slot(search: impl IntoElement) -> AnyElement {
     div()
         .flex_shrink(1.)

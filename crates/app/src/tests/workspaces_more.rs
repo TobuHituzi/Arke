@@ -332,3 +332,24 @@ fn the_tab_menu_lists_the_first_workspaces(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
 }
+
+/// The Workspaces panel is a dialog over the window, and fits a narrow window:
+/// its rows stay inside the window (stage 5 step 4 check).
+#[gpui::test]
+fn the_workspaces_panel_fits_a_narrow_window(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (_ws, cx) = window(cx, folders(&[r"C:\w"]), r"C:\w");
+    cx.dispatch_action(OpenWorkspaces);
+    cx.run_until_parked();
+    save_workspace_as(cx, "Work");
+    cx.simulate_resize(size(px(640.), px(480.)));
+    cx.run_until_parked();
+    cx.dispatch_action(OpenWorkspaces);
+    cx.run_until_parked();
+    assert!(workspaces_panel_shown(cx), "the panel opens");
+    let row = cx.debug_bounds("ws-row-0").expect("the saved row is drawn");
+    assert!(
+        row.left() >= px(0.) && row.right() <= px(641.),
+        "the row at {row:?} inside the 640px window"
+    );
+}

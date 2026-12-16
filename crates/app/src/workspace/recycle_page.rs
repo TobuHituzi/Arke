@@ -2,7 +2,9 @@
 //! pane column, like Settings.
 //! The page itself is in `recycle_bin.rs`; this handles open/close, the top bar, and yielding on navigation.
 
-use gpui::{AnyElement, App, ClickEvent, Context, Entity, Subscription, Window, div, prelude::*};
+use gpui::{
+    AnyElement, App, ClickEvent, Context, Entity, Subscription, Window, div, prelude::*, px, svg,
+};
 use rust_i18n::t;
 use std::sync::Arc;
 
@@ -206,12 +208,14 @@ impl Workspace {
 
     /// Recycle Bin page for pane `side`'s column, or `None` when its active tab doesn't show
     /// it. The column already carries the pane's tab strip and the window's title row (with the
-    /// window buttons), so the page keeps only its own header row (title, search box, pin)
-    /// over its paper.
+    /// window buttons), so the page keeps only its own header row over its paper: the title,
+    /// the window's drag area, the search box sized to the column (not to the window's
+    /// title row as before) and, unpinned, its pin button. The page itself is told the
+    /// column's width so its "from" column shows only when there is room for it.
     pub(super) fn render_recycle_page(
         &self,
         side: usize,
-        window: &Window,
+        _window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let page = self
@@ -219,6 +223,9 @@ impl Workspace {
             .recycle
             .as_ref()
             .filter(|p| self.shows_at(&p.owner, side))?;
+        let avail = (self.pane_width_hint(side) - theme::paper_gap()).max(px(0.));
+        page.view
+            .update(cx, |bin, cx| bin.set_available_width(avail, cx));
         let pinned = SettingsStore::global(cx).read(cx).settings.recycle_pinned;
         // The search box, where a folder's is (#559).
         let search = page.view.read(cx).search_box();
@@ -243,15 +250,17 @@ impl Workspace {
             )
         });
         let top_bar = (!in_title).then(|| {
-            let middle = Self::page_title_middle(
-                t!("recycle.title").into_owned(),
-                Icon::Trash,
-                search.map(IntoElement::into_any_element),
-                ["recycle-drag", "recycle-drag-end"],
-                &cx.entity().downgrade(),
-                window,
-                cx,
-            );
+            let search_w =
+                (avail * 0.45).clamp(crate::theme::scaled_px(120.), crate::theme::scaled_px(600.));
+            let search_slot = search.map(|s| {
+                div()
+                    .flex_shrink(1.)
+                    .min_w(theme::h_ctl() * 3.)
+                    .w(search_w)
+                    .child(s)
+                    .into_any_element()
+            });
+            let ws = cx.entity().downgrade();
             div()
                 .h(theme::h_bar())
                 .flex_none()
@@ -259,8 +268,39 @@ impl Workspace {
                 .items_center()
                 .gap(theme::s_2())
                 .pr(theme::s_8())
-                .children(middle)
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(theme::s_8())
+                        .px(theme::s_8())
+                        .child(
+                            svg()
+                                .path(Icon::Trash.path())
+                                .size(theme::icon())
+                                .text_color(theme::text_muted()),
+                        )
+                        .child(
+                            div()
+                                .font_weight(theme::FW_STRONG)
+                                .child(t!("recycle.title").into_owned()),
+                        ),
+                )
+                .child(
+                    super::drag_area_of("recycle-drag", ws.clone())
+                        .flex_1()
+                        .min_w_0()
+                        .h_full(),
+                )
+                .children(search_slot)
                 .when(!pinned, |d| d.child(pin()))
+                .child(
+                    super::drag_area_of("recycle-drag-end", ws)
+                        .flex_none()
+                        .w(theme::s_8())
+                        .h_full(),
+                )
         });
         Some(
             div()
