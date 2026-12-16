@@ -267,16 +267,33 @@ impl Render for Workspace {
             // Horizontal tabs: the pin zone floats under the start of the strip, where the pinned
             // tabs are, without moving the tabs.
             .when(horizontal, |d| {
+                // Under the start of the dragged tab's own pane strip.
+                let side = self.tab_drag.tab.map_or(self.focused, |(side, _)| side);
+                let reserve = self
+                    .shared_preview
+                    .map_or(px(0.), crate::explorer::SharedPreview::reserve);
+                let content_w = self.panes_width_hint();
+                let left_w = (content_w - reserve) * self.ratio;
+                let (pin_left, pin_w) = if side == 0 {
+                    (
+                        theme::sidebar_width() + theme::s_8(),
+                        left_w - theme::s_16(),
+                    )
+                } else {
+                    (
+                        theme::sidebar_width() + left_w + theme::s_8(),
+                        content_w - reserve - left_w - theme::s_16(),
+                    )
+                };
                 d.children(self.pin_drop_zone(cx).map(|zone| {
                     // An opaque card under the accent wash, since it covers the panes (and keeps
-                    // the drop from reaching what is under it). The strip is under the title row
-                    // (or in it), right of the sidebar.
+                    // the drop from reaching what is under it).
                     div()
                         .occlude()
                         .absolute()
                         .top(rows_h + theme::s_4())
-                        .left(theme::sidebar_width() + theme::s_8())
-                        .w(theme::sidebar_full_width() - theme::s_16())
+                        .left(pin_left)
+                        .w(pin_w)
                         .rounded(theme::r_8())
                         .bg(theme::overlay())
                         .shadow(theme::elev_float())
@@ -598,8 +615,11 @@ impl Workspace {
             .relative()
             .child(self.tab_area_recorder(tabmove::AreaPart::Strip(side)))
             .a11y(gpui::Role::TabList, self.tabs_label(cx))
-            // Dropping a tab between tabs or on the empty space to the right moves it to the end.
-            .on_drop(cx.listener(Self::drop_tab_at_end))
+            // Dropping a tab between tabs or on the empty space to the right: to this pane's
+            // end from its own pane, or into this pane at the cursor from the other.
+            .on_drop(cx.listener(move |this, dragged: &super::DraggedTab, window, cx| {
+                this.drop_tab_on_strip(side, dragged, window, cx);
+            }))
             // Tabs closed with the mouse keep their widths until the pointer leaves (#488).
             .children(self.strip_leave_watch(side, cx))
             .flex()

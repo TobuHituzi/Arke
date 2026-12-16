@@ -101,3 +101,16 @@ after the work (per global /tmp rule); the extracted root is rebuildable from
   tab-strip-to-title-bar); top_bar widths adjusted to half-window panes; the type-column test
   un-ignored and passing. Subsets green: tabs, top_bar, dividers, tab_strip, preview_pane,
   edit_layout, favorites, keyboard_reach.
+
+### Stage 3 — cross-pane tab drag (done)
+
+- Dragging a tab over the other pane highlights that pane's list area as a drop zone
+  (`tabs.drop_other_pane`); letting go there moves the tab to the end of that pane's tabs.
+  Dropping it on the other pane's strip (or one of its tabs) moves it there at the cursor's
+  place (slot-based `drop_index_in_pane`). Within-pane live reorder, the pin zone (now under
+  the dragged tab's own pane strip), Esc restore (now across panes), and file drops onto tabs
+  (folder + spring-focus of that pane) all carry over. `move_tab_between_panes` keeps the
+  tab's Explorer, keeps a home tab in a source pane it empties, and clamps pinned tabs into
+  the target's pinned prefix.
+- Tests: three new cross-pane drag tests in `tests/tab_drag.rs` (onto the other pane's tab,
+  over its list, Esc over it) pass; full tab_drag + tabs subsets green.

@@ -787,6 +787,107 @@ fn esc_puts_dragged_tabs_back(cx: &mut TestAppContext) {
     assert_eq!(order(cx), before, "back as it was");
 }
 
+/// A tab dragged onto the other pane's tab moves there, at that tab's place, keeping its
+/// Explorer; the source pane keeps its other tabs.
+#[gpui::test]
+fn a_tab_dragged_onto_the_other_panes_tab_moves_there(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    for dir in [r"C:\a", r"C:\b", r"C:\c"] {
+        fs.insert_many(dir, 1);
+    }
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "a", loaded(r"C:\a"));
+    open_tabs(&ws, cx, &[r"C:\b"]);
+    // The right pane starts on C:\c.
+    let right = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
+    right.update(cx, |e, cx| e.navigate(p(r"C:\c"), NavKind::New, cx));
+    wait_until(cx, &right, "c", loaded(r"C:\c"));
+    cx.run_until_parked();
+
+    // Left tabs are rows 0-1 in the snapshot, the right pane's tab is row 2.
+    start_tab_drag(cx, "tab-0");
+    let target = cx.debug_bounds("tab-2").expect("the other pane's tab");
+    release_at(
+        cx,
+        point(target.left() + px(4.), target.center().y),
+        Modifiers::none(),
+    );
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            all_pane_paths(ws, cx),
+            [vec![p(r"C:\b")], vec![p(r"C:\a"), p(r"C:\c")]],
+            "a moved into the right pane, at c's place"
+        );
+        assert_eq!(ws.focused_pane(), 1, "the pane it moved to takes focus");
+        assert_eq!(ws.active_ix(), 0);
+    });
+}
+
+/// A tab let go over the other pane's list lands at the end of that pane's tabs.
+#[gpui::test]
+fn a_tab_dragged_over_the_other_pane_moves_there(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    for dir in [r"C:\a", r"C:\b", r"C:\c"] {
+        fs.insert_many(dir, 1);
+    }
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "a", loaded(r"C:\a"));
+    open_tabs(&ws, cx, &[r"C:\b"]);
+    let right = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
+    right.update(cx, |e, cx| e.navigate(p(r"C:\c"), NavKind::New, cx));
+    wait_until(cx, &right, "c", loaded(r"C:\c"));
+    cx.run_until_parked();
+
+    start_tab_drag(cx, "tab-1");
+    let target = cx.debug_bounds("tab-2").expect("the other pane's tab");
+    let over_list = point(target.center().x, target.bottom() + px(200.));
+    release_at(cx, over_list, Modifiers::none());
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            all_pane_paths(ws, cx),
+            [vec![p(r"C:\a")], vec![p(r"C:\c"), p(r"C:\b")]],
+            "b moved into the right pane, at its end"
+        );
+    });
+}
+
+/// Esc over the other pane cancels the whole drag: nothing has moved panes live, and the live
+/// reorder within the source pane is put back too.
+#[gpui::test]
+fn esc_over_the_other_pane_cancels_the_drag(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    for dir in [r"C:\a", r"C:\b", r"C:\c"] {
+        fs.insert_many(dir, 1);
+    }
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "a", loaded(r"C:\a"));
+    open_tabs(&ws, cx, &[r"C:\b"]);
+    let right = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
+    right.update(cx, |e, cx| e.navigate(p(r"C:\c"), NavKind::New, cx));
+    wait_until(cx, &right, "c", loaded(r"C:\c"));
+    cx.run_until_parked();
+
+    start_tab_drag(cx, "tab-0");
+    // Reorder live within the left pane, then hover the other pane.
+    let second = cx.debug_bounds("tab-1").unwrap();
+    move_to(cx, point(second.right() - px(2.), second.center().y));
+    let target = cx.debug_bounds("tab-2").expect("the other pane's tab");
+    move_to(cx, point(target.center().x, target.bottom() + px(120.)));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.update(|_, cx| assert!(!cx.has_active_drag()));
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            all_pane_paths(ws, cx),
+            [vec![p(r"C:\a"), p(r"C:\b")], vec![p(r"C:\c")]],
+            "everything back as it was"
+        );
+    });
+}
+
 /// What a program extracted to the temp folder for the drag (7-Zip and others delete it once the
 /// drop returns) is never added to the favorites (#13): nothing offers to add it, and let go on
 /// the Favorites heading it is left alone. A folder from elsewhere is still added there.

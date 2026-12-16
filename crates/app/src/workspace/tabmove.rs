@@ -116,11 +116,7 @@ pub(super) fn area_recorder(cache: &Rc<RefCell<TabLayoutCache>>, part: AreaPart)
 
 /// Where a tab dropped at `at` goes among tabs drawn at `slots` (in tab order): before the first
 /// one whose middle is past the cursor.
-#[allow(
-    dead_code,
-    reason = "only a torn-off/adopted tab drops by position; tear-off is disabled for now"
-)]
-fn insert_index(slots: &[Bounds<Pixels>], at: Point<Pixels>, horizontal: bool) -> usize {
+pub(super) fn insert_index(slots: &[Bounds<Pixels>], at: Point<Pixels>, horizontal: bool) -> usize {
     slots
         .iter()
         .filter(|b| {
@@ -161,6 +157,21 @@ fn torn_window_origin(
 }
 
 impl Workspace {
+    /// Where a tab dropped at `local` goes among pane `side`'s tabs (by their drawn slots):
+    /// before the first whose middle is past the cursor, or at the end if any slot is missing.
+    pub(super) fn drop_index_in_pane(&self, side: usize, local: Point<Pixels>) -> usize {
+        let layout = self.tab_layout.borrow();
+        let slots: Vec<Bounds<Pixels>> = self.panes[side]
+            .tabs
+            .iter()
+            .filter_map(|t| layout.slots.get(&t.id).copied())
+            .collect();
+        if slots.len() != self.panes[side].tabs.len() {
+            return self.panes[side].tabs.len();
+        }
+        insert_index(&slots, local, true)
+    }
+
     /// Records where a part of the tab area is drawn (inside it; it must be `relative`).
     pub(super) fn tab_area_recorder(&self, part: AreaPart) -> AnyElement {
         area_recorder(&self.tab_layout, part)

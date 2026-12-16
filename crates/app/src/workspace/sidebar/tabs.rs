@@ -325,6 +325,35 @@ impl Workspace {
         self.move_tab_in(side, from, last, cx);
     }
 
+    /// Drops a tab on pane `side`'s strip: in its own pane it goes to the end, from the other
+    /// pane it moves there, between the tabs under the cursor.
+    pub(in crate::workspace) fn drop_tab_on_strip(
+        &mut self,
+        side: usize,
+        dragged: &DraggedTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let from = self
+            .tab_drag
+            .tab
+            .take()
+            .unwrap_or((dragged.side, dragged.ix));
+        if from.0 == side {
+            let last = self.panes[side].tabs.len().saturating_sub(1);
+            self.tab_drag.tabs.moving();
+            if let Some(tab) = self.panes[side].tabs.get(from.1) {
+                self.tab_drag
+                    .tabs
+                    .settle(tab.id, window.mouse_position(), 1.);
+            }
+            self.move_tab_in(side, from.1, last, cx);
+        } else {
+            let at = self.drop_index_in_pane(side, window.mouse_position());
+            self.move_tab_between_panes(from, side, at, window, cx);
+        }
+    }
+
 }
 
 impl Sidebar {

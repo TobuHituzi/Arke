@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use gpui::{AnyElement, Context, MouseDownEvent, MouseMoveEvent, Window, div, prelude::*, px};
 
-use super::Workspace;
+use rust_i18n::t;
+
+use super::{DraggedTab, Workspace};
 use crate::explorer::PaneInfo;
 use crate::splitter::{DragEnd, Splitter};
 use crate::theme;
@@ -320,13 +322,59 @@ impl Workspace {
     }
 
     /// While dragging a tab over the other pane, that pane's area is a drop zone for moving it
-    /// there. Stage 3 fills this in; stage 1 has no such zone (reorder within a pane only).
-    pub(super) fn render_split_drop_zone(&self, _cx: &mut Context<Self>) -> Option<AnyElement> {
-        None
+    /// there: let go anywhere over its list and the tab lands at the end of its unpinned tabs.
+    pub(super) fn render_split_drop_zone(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (from_side, from_ix) = self.tab_drag.tab?;
+        let to_side = 1 - from_side;
+        let tab = self.panes[from_side].tabs.get(from_ix)?;
+        let title: String = self
+            .page_title(tab.view.entity_id())
+            .map_or_else(|| tab.view.read(cx).tab_title().to_string(), |(title, _)| title);
+        let reserve = self
+            .shared_preview
+            .map_or(px(0.), crate::explorer::SharedPreview::reserve);
+        let content_w = self.panes_width_hint();
+        let left_w = (content_w - reserve) * self.ratio;
+        let sidebar_w = theme::sidebar_width();
+        let (left, width) = if to_side == 0 {
+            (sidebar_w, left_w)
+        } else {
+            (sidebar_w + left_w, content_w - reserve - left_w)
+        };
+        Some(
+            div()
+                .id(("tab-pane-drop", to_side))
+                .absolute()
+                .top(Self::top_rows_height(cx))
+                .bottom(theme::paper_gap())
+                .left(left)
+                .w(width)
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(theme::r_paper())
+                .border_2()
+                .border_color(theme::signal_line())
+                .bg(theme::signal_wash())
+                .text_color(theme::text())
+                .font_weight(theme::FW_STRONG)
+                .child(t!("tabs.drop_other_pane", name = title).to_string())
+                .drag_over::<DraggedTab>(|s, _, _, _| s.border_color(theme::signal()))
+                .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
+                    let from = this
+                        .tab_drag
+                        .tab
+                        .take()
+                        .unwrap_or((dragged.side, dragged.ix));
+                    let at = this.panes[to_side].tabs.len();
+                    this.move_tab_between_panes(from, to_side, at, window, cx);
+                }))
+                .into_any_element(),
+        )
     }
 
     /// Content area width (right of the sidebar), from the last painted viewport width.
-    fn panes_width_hint(&self) -> gpui::Pixels {
+    pub(super) fn panes_width_hint(&self) -> gpui::Pixels {
         self.last_viewport_width - theme::sidebar_width()
     }
 }

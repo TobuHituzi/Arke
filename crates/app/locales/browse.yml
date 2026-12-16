@@ -4559,6 +4559,18 @@ tabs.drop_into_window:
   fr: "Relâcher pour déplacer vers cette fenêtre"
   ko: "놓으면 이 창으로 이동합니다"
   th: "ปล่อยเพื่อย้ายมายังหน้าต่างนี้"
+tabs.drop_other_pane:
+  en: "Drop to move \u201c%{name}\u201d to the other pane"
+  zh-TW: "放開以將「%{name}」移到另一個窗格"
+  zh-CN: "松开以将“%{name}”移到另一个窗格"
+  de: "Loslassen, um \u201e%{name}\u201c in den anderen Bereich zu verschieben"
+  es: "Suelte para mover \u201c%{name}\u201d al otro panel"
+  pt-BR: "Solte para mover \u201c%{name}\u201d para o outro painel"
+  ja: "ドロップして「%{name}」をもう一方のペインに移動"
+  ru: "Отпустите, чтобы переместить \u00ab%{name}\u00bb в другую панель"
+  fr: "Déposer pour déplacer \u00ab %{name} \u00bb vers l'autre volet"
+  ko: "놓으면 \u201c%{name}\u201d을(를) 다른 창으로 이동합니다"
+  th: "วางเพื่อย้าย \u201c%{name}\u201d ไปอีกบานหน้าต่าง"
 tabs.all:
   en: All tabs
   zh-TW: 所有分頁

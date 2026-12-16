@@ -510,7 +510,22 @@ impl Sidebar {
             // Let go over the tabs: its position was already updated during the drag, so it only
             // glides into its place. Taken by the slot, which is there for its own tab too (the
             // dragged tab is hidden, and a hidden tab takes no drop).
-            .on_drop(self.on_window(|this, _: &DraggedTab, window, cx| {
+            .on_drop(self.on_window(move |this, _dragged: &DraggedTab, window, cx| {
+                // Dropped on the other pane's tab: the tab moves there, at that tab's place.
+                if let Some((from_side, from_ix)) = this.tab_drag.tab {
+                    let row = &this.sidebar.read(cx).props.tabs.rows[ix];
+                    let (side, row_ix) = (row.side, row.ix);
+                    if from_side != side {
+                        this.move_tab_between_panes(
+                            (from_side, from_ix),
+                            side,
+                            row_ix,
+                            window,
+                            cx,
+                        );
+                        return;
+                    }
+                }
                 if let Some((side, ix)) = this.tab_drag.tab.take()
                     && let Some(tab) = this.panes[side].tabs.get(ix)
                 {
