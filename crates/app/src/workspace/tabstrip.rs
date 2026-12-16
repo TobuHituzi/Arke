@@ -12,8 +12,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Pixels, Point, ScrollHandle, Window, canvas, div, point,
-    prelude::*, px, svg,
+    AnyElement, App, ClickEvent, Context, Pixels, Point, ScrollDelta, ScrollEvent, ScrollHandle,
+    Window, canvas, div, point, prelude::*, px, svg,
 };
 use rust_i18n::t;
 
@@ -225,6 +225,81 @@ pub(super) struct Strip {
     pub(super) hold: std::cell::Cell<Option<Pixels>>,
     /// Width of the strip's tab area as last laid out (for wrapping tabs onto rows).
     pub(super) tabs_w: Rc<std::cell::Cell<Pixels>>,
+    /// Wheel delta built up over the strip, for switching tabs in this pane.
+    pub(super) wheel: std::cell::Cell<TabWheel>,
+}
+
+/// How far a fractional (trackpad) line delta adds up before one tab is switched.
+const WHEEL_FRACTIONAL_LINES: f32 = 3.0;
+/// How far a pixel delta (precision touchpad) adds up before one tab is switched.
+const WHEEL_TAB_PX: f32 = 48.0;
+
+/// The wheel over a pane's tab strip: one notch switches one tab; fractional or pixel trackpad
+/// deltas build up to a threshold first so a flick doesn't fly through the tabs. Positive steps
+/// are a wheel down (next tab), negative a wheel up (previous tab).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct TabWheel {
+    lines: f32,
+    px: f32,
+}
+
+impl TabWheel {
+    /// Adds `delta`, returning `-1`, `0` or `1`: the one tab to switch to this event. A wheel
+    /// notch switches at once and drops what was left over; a trackpad's smaller deltas
+    /// accumulate and switch once the threshold is reached, then start over.
+    pub(super) fn step(&mut self, delta: ScrollDelta) -> i32 {
+        let switch = |y: f32| {
+            if y < 0. {
+                1
+            } else if y > 0. {
+                -1
+            } else {
+                0
+            }
+        };
+        match delta {
+            ScrollDelta::Lines(d) => {
+                self.px = 0.;
+                let y = d.y;
+                if y == 0. {
+                    return 0;
+                }
+                // A discrete wheel event: one notch (Windows usually sends 3 lines, X11 3)
+                // switches exactly one tab however many lines it carries.
+                if y.abs() >= 1. {
+                    self.lines = 0.;
+                    return switch(y);
+                }
+                if self.lines != 0. && self.lines.signum() != y.signum() {
+                    self.lines = 0.;
+                }
+                self.lines += y;
+                if self.lines.abs() >= WHEEL_FRACTIONAL_LINES {
+                    self.lines = 0.;
+                    switch(y)
+                } else {
+                    0
+                }
+            }
+            ScrollDelta::Pixels(d) => {
+                self.lines = 0.;
+                let y = f32::from(d.y);
+                if y == 0. {
+                    return 0;
+                }
+                if self.px != 0. && self.px.signum() != y.signum() {
+                    self.px = 0.;
+                }
+                self.px += y;
+                if self.px.abs() >= WHEEL_TAB_PX {
+                    self.px = 0.;
+                    switch(y)
+                } else {
+                    0
+                }
+            }
+        }
+    }
 }
 
 /// Whether the tabs overflow the strip and which ways it can scroll, as last laid out.
@@ -517,6 +592,54 @@ impl Workspace {
         }
     }
 
+    /// The wheel over pane `side`'s tab strip: switch that pane's active tab (down: next, up:
+    /// previous, wrapping like Ctrl+Tab). Only the hovered pane changes; another pane takes no
+    /// focus, and a tab drag or a sideways swipe is left alone.
+    pub(super) fn scroll_tab_strip(
+        &mut self,
+        side: usize,
+        event: &ScrollEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tab_drag.tab.is_some() || cx.has_active_drag() {
+            return;
+        }
+        let vertical = match event.delta {
+            ScrollDelta::Lines(d) => d.y != 0.,
+            ScrollDelta::Pixels(d) => d.y != px(0.),
+        };
+        if !vertical {
+            return;
+        }
+        cx.stop_propagation();
+        let mut wheel = self.strip[side].wheel.get();
+        let step = wheel.step(event.delta);
+        self.strip[side].wheel.set(wheel);
+        if step == 0 {
+            return;
+        }
+        let len = self.panes[side].tabs.len();
+        if len <= 1 {
+            return;
+        }
+        let active = self.panes[side].active.min(len - 1);
+        let ix = if step > 0 {
+            (active + 1) % len
+        } else {
+            (active + len - 1) % len
+        };
+        if ix == active {
+            return;
+        }
+        if side == self.focused {
+            self.activate_in(side, ix, window, cx);
+        } else {
+            self.panes[side].active = ix;
+            cx.notify();
+        }
+    }
+
     /// Whether tab `(side, ix)` on top shows its close button: it is its pane's active tab and
     /// that pane is focused, or the pointer rests on it in this (the focused pane's) strip.
     pub(super) fn strip_close_shown(&self, side: usize, ix: usize) -> bool {
@@ -726,5 +849,43 @@ mod tests {
         assert!(mixed[0][1] < px(200.));
         // Empty strip.
         assert!(layout_tabs(px(400.), &[], gap).is_empty());
+    }
+
+    #[test]
+    fn wheel_one_notch_switches_one_tab_and_trackpads_accumulate() {
+        // A wheel notch (3 lines on Windows/X11) is one step down (next) or up (previous).
+        let mut wheel = TabWheel::default();
+        assert_eq!(wheel.step(ScrollDelta::Lines(point(0., -3.))), 1);
+        assert_eq!(wheel.step(ScrollDelta::Lines(point(0., 3.))), -1);
+        // Even an unusually large wheel event only turns one tab.
+        assert_eq!(wheel.step(ScrollDelta::Lines(point(0., -9.))), 1);
+        assert_eq!(wheel.step(ScrollDelta::Lines(point(0., 0.))), 0);
+
+        // Fractional trackpad lines add up to one tab and don't fly through them.
+        let mut wheel = TabWheel::default();
+        for _ in 0..7 {
+            assert_eq!(wheel.step(ScrollDelta::Lines(point(0., -0.4))), 0);
+        }
+        // 3.2 lines accumulated: this event crosses the 3-line threshold once.
+        assert_eq!(wheel.step(ScrollDelta::Lines(point(0., -0.4))), 1);
+        // Reversing direction drops the stale fractional remainder.
+        assert_eq!(wheel.step(ScrollDelta::Lines(point(0., 0.4))), 0);
+        assert_eq!(wheel.step(ScrollDelta::Lines(point(0., 0.4))), 0);
+        assert_eq!(wheel.step(ScrollDelta::Lines(point(0., -0.4))), 0);
+
+        // Precision touchpad pixel deltas accumulate to the pixel threshold.
+        let mut wheel = TabWheel::default();
+        assert_eq!(wheel.step(ScrollDelta::Pixels(point(px(0.), px(-20.)))), 0);
+        assert_eq!(wheel.step(ScrollDelta::Pixels(point(px(0.), px(-20.)))), 0);
+        assert_eq!(wheel.step(ScrollDelta::Pixels(point(px(0.), px(-20.)))), 1);
+        // A big pixel event still switches one tab, not several.
+        assert_eq!(
+            wheel.step(ScrollDelta::Pixels(point(px(0.), px(-500.))),),
+            1
+        );
+        // Opposite direction starts over.
+        assert_eq!(wheel.step(ScrollDelta::Pixels(point(px(0.), px(20.)))), 0);
+        assert_eq!(wheel.step(ScrollDelta::Pixels(point(px(0.), px(20.)))), 0);
+        assert_eq!(wheel.step(ScrollDelta::Pixels(point(px(0.), px(20.)))), -1);
     }
 }

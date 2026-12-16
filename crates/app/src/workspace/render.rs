@@ -674,6 +674,9 @@ impl Workspace {
             .on_drop(cx.listener(move |this, dragged: &super::DraggedTab, window, cx| {
                 this.drop_tab_on_strip(side, dragged, window, cx);
             }))
+            .on_scroll(cx.listener(move |this, event: &gpui::ScrollEvent, window, cx| {
+                this.scroll_tab_strip(side, event, window, cx);
+            }))
             .children(self.strip_leave_watch(side, cx))
             .flex()
             .items_center()
