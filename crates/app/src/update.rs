@@ -31,10 +31,11 @@ pub(crate) const AFTER_UPDATE_ARG: &str = "--after-update";
 
 // ───────────────────────── Version ─────────────────────────
 
-/// SemVer, only as much as comparison needs.
+/// SemVer, only as much as comparison needs, plus an optional 4th fork build number
+/// (`0.13.2.1` > `0.13.2`, `0.13.3` > `0.13.2.9`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Version {
-    core: (u64, u64, u64),
+    core: (u64, u64, u64, u64),
     pre: Vec<String>,
 }
 
@@ -51,8 +52,16 @@ impl Version {
         else {
             return None;
         };
+        let build = match parts.next() {
+            Some(Ok(d)) => d,
+            Some(Err(_)) => return None,
+            None => 0,
+        };
+        if parts.next().is_some() {
+            return None;
+        }
         Some(Self {
-            core: (a, b, c),
+            core: (a, b, c, build),
             pre,
         })
     }
@@ -1604,8 +1613,12 @@ pub(crate) fn ahead_of_stable(channel: Channel, current: &str) -> Option<String>
     if channel != Channel::Stable || version.channel() == Channel::Stable {
         return None;
     }
-    let (a, b, c) = version.core;
-    Some(format!("{a}.{b}.{c}"))
+    let (a, b, c, d) = version.core;
+    Some(if d == 0 {
+        format!("{a}.{b}.{c}")
+    } else {
+        format!("{a}.{b}.{c}.{d}")
+    })
 }
 
 /// Least time between two automatic checks. A release can follow another within hours (0.10.0
@@ -1744,6 +1757,59 @@ mod tests {
         assert_eq!(v("0.2.0").channel(), Channel::Stable);
         assert_eq!(v("0.2.0-nightly.1").channel(), Channel::Nightly);
         assert!(Version::parse("garbage").is_none());
+    }
+
+    /// Fork releases carry a 4th build number: `0.13.2.1` follows `0.13.2`, `0.13.2.10`
+    /// follows `0.13.2.9`, and `0.13.3` follows any `0.13.2.x`. Plain 3-part versions stay
+    /// stable-channel and equal to a `.0` build.
+    #[test]
+    fn versions_order_with_fork_build_numbers() {
+        assert!(v("0.13.2.1") > v("0.13.2"));
+        assert_eq!(v("0.13.2"), v("0.13.2.0"));
+        assert!(v("0.13.2.2") > v("0.13.2.1"));
+        assert!(v("0.13.2.10") > v("0.13.2.9"));
+        assert!(v("0.13.3") > v("0.13.2.9"));
+        assert_eq!(v("0.13.3"), v("0.13.3.0"));
+        assert!(v("0.13.2.9") < v("0.13.3"));
+        assert_eq!(v("0.13.2.1").channel(), Channel::Stable);
+        assert_eq!(v("0.13.2.1-rc.1").channel(), Channel::Rc);
+        assert_eq!(v("0.13.2.1-nightly.1").channel(), Channel::Nightly);
+        assert!(v("0.13.2.1-rc.1") < v("0.13.2.1"));
+        assert!(Version::parse("0.13.2.1.5").is_none());
+        assert!(Version::parse("0.13.2.x").is_none());
+        assert!(Version::parse("0.13.2.").is_none());
+    }
+
+    #[test]
+    fn picks_a_fork_build_release() {
+        let json = r#"[
+          {"tag_name":"v0.13.2.2","draft":false,"body":"","html_url":"p2",
+           "assets":[{"name":"arke-0.13.2.2.exe","browser_download_url":"u2","size":2},
+                     {"name":"arke-0.13.2.2.exe.sha256","browser_download_url":"s2"}]},
+          {"tag_name":"v0.13.2.1","draft":false,"body":"","html_url":"p1",
+           "assets":[{"name":"arke-0.13.2.1.exe","browser_download_url":"u1","size":1}]},
+          {"tag_name":"v0.13.3","draft":false,"body":"","html_url":"p3",
+           "assets":[{"name":"arke-0.13.3.exe","browser_download_url":"u3","size":3}]}
+        ]"#;
+        let pick = |current: &Version| pick_for(json, Channel::Stable, current, ".exe");
+        assert_eq!(
+            pick(&v("0.13.2.0")).unwrap().version,
+            "0.13.3",
+            "an upstream release still follows fork builds"
+        );
+        let fork = r#"[
+          {"tag_name":"v0.13.2.2","draft":false,"body":"","html_url":"p2",
+           "assets":[{"name":"arke-0.13.2.2.exe","browser_download_url":"u2","size":2},
+                     {"name":"arke-0.13.2.2.exe.sha256","browser_download_url":"s2"}]},
+          {"tag_name":"v0.13.2.1","draft":false,"body":"","html_url":"p1",
+           "assets":[{"name":"arke-0.13.2.1.exe","browser_download_url":"u1","size":1}]}
+        ]"#;
+        let next = pick_for(fork, Channel::Stable, &v("0.13.2.1"), ".exe").unwrap();
+        assert_eq!(
+            (next.version.as_str(), next.sha_url.as_deref()),
+            ("0.13.2.2", Some("s2"))
+        );
+        assert!(pick_for(fork, Channel::Stable, &v("0.13.2.2"), ".exe").is_none());
     }
 
     #[test]
@@ -2082,10 +2148,11 @@ mod tests {
     #[test]
     fn reads_the_version_of_a_finished_download() {
         let at = |name: &str, suffix: &str| downloaded_version(name, suffix).map(|v| v.core);
-        assert_eq!(at("arke-0.4.0.exe", ".exe"), Some((0, 4, 0)));
+        assert_eq!(at("arke-0.4.0.exe", ".exe"), Some((0, 4, 0, 0)));
+        assert_eq!(at("arke-0.13.2.1.exe", ".exe"), Some((0, 13, 2, 1)));
         assert_eq!(
             at("arke-0.4.0-rc.2-arm64-setup.exe", "-arm64-setup.exe"),
-            Some((0, 4, 0))
+            Some((0, 4, 0, 0))
         );
         assert_eq!(
             downloaded_version("arke-0.4.0-rc.2.exe", ".exe").map(|v| v.channel()),
@@ -2094,7 +2161,7 @@ mod tests {
         let linux = "-linux-x86_64.tar.gz";
         assert_eq!(
             at("arke-0.4.0-rc.2-linux-x86_64.tar.gz", linux),
-            Some((0, 4, 0))
+            Some((0, 4, 0, 0))
         );
         // Another copy's kind of download isn't this one's.
         assert_eq!(at("arke-0.4.0-setup.exe", ".exe"), None);

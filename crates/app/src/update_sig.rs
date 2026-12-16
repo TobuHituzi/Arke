@@ -13,9 +13,9 @@
 
 use minisign_verify::{PublicKey, Signature};
 
-/// Arke's update keys (minisign public keys). While a key is being replaced, the old and the new
-/// one are both here for a few releases.
-const KEYS: [&str; 1] = ["RWTaWSr3SFSSunIocrKdQcaM3w3q2qEHs+gw6rfwWnfmm41uuixOzGNm"];
+/// Arke's update keys (minisign public keys). Fork builds accept only signatures made with the
+/// fork's release key (`TobuHituzi/Arke`); the upstream key is not built in.
+const KEYS: [&str; 1] = ["RWRyE1lLPgCCOAm9LnKPv2uheqMMQMHe9lFKkCtPpPqs1zAA3rfHx1iK"];
 
 /// Why a download wasn't accepted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -53,7 +53,9 @@ pub(crate) fn verify_with(
     let signed = keys
         .iter()
         .filter_map(|key| PublicKey::from_base64(key).ok())
-        .any(|key| key.verify(data, &signature, false).is_ok());
+        // Fork releases are signed with `minisign -l` (the legacy format, as the updater has
+        // always checked); pre-hashed signatures are accepted too.
+        .any(|key| key.verify(data, &signature, true).is_ok());
     if !signed {
         return Err(SigError::Invalid);
     }
@@ -174,6 +176,16 @@ pub(crate) mod tests {
     #[test]
     fn the_built_in_key_is_a_key() {
         assert!(KEYS.iter().all(|k| PublicKey::from_base64(k).is_ok()));
+    }
+
+    /// Fork builds must only accept signatures made by the fork's release key.
+    #[test]
+    fn only_the_fork_key_is_built_in() {
+        assert_eq!(
+            KEYS,
+            ["RWRyE1lLPgCCOAm9LnKPv2uheqMMQMHe9lFKkCtPpPqs1zAA3rfHx1iK"]
+        );
+        assert!(!KEYS.contains(&"RWTaWSr3SFSSunIocrKdQcaM3w3q2qEHs+gw6rfwWnfmm41uuixOzGNm"));
     }
 
     /// A published release, downloaded whole (`gh release download`) into
