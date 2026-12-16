@@ -114,3 +114,14 @@ after the work (per global /tmp rule); the extracted root is rebuildable from
   the target's pinned prefix.
 - Tests: three new cross-pane drag tests in `tests/tab_drag.rs` (onto the other pane's tab,
   over its list, Esc over it) pass; full tab_drag + tabs subsets green.
+
+### Stage 4 — keyboard/focus/history (done)
+
+- Most of stage 4 landed in stage 1: Tab stops are `List(Left), List(Right), Sidebar,
+  PathBar(focused), Toolbar(focused), Search(focused)`; Ctrl+Tab/Ctrl+1..9 stay within the
+  focused pane; the timeline's `pane_of`/`replay_activate` use `(side, ix)` and a switch is
+  only a step within the same pane. Added here: F6/Tab first sync the focused pane to wherever
+  the keyboard actually is (the other pane's toolbar/path bar take clicks without an
+  `Activated`), so walks continue from the pane in use.
+- `tests/sidebar_keys.rs` stop-order expectations updated for the two-list ring (those tests
+  are Windows-only-ignored on this Linux box; `keyboard_reach` runs and passes in full).

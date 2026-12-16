@@ -274,6 +274,25 @@ impl Workspace {
                 .sidebar_collapsed
     }
 
+    /// The keyboard may be in the other pane than the focused one (its toolbar buttons and
+    /// path bar take clicks without an `Activated` from the list): the focused pane follows
+    /// the keyboard, so F6 and Tab go on from where it is. Cross-pane, so no timeline step.
+    fn sync_focus_to_keyboard(&mut self, window: &Window, cx: &gpui::App) {
+        for side in 0..2 {
+            if side == self.focused {
+                continue;
+            }
+            let view = self.panes[side].active_view().read(cx);
+            let here = view.toolbar_held(window)
+                || view.typing_in(window, cx).is_some()
+                || gpui::Focusable::focus_handle(view, cx).is_focused(window);
+            if here {
+                self.focused = side;
+                return;
+            }
+        }
+    }
+
     /// The part of the window the keyboard is in.
     fn region(&self, window: &Window, cx: &gpui::App) -> Region {
         if self.sidebar.read(cx).focus.is_focused(window) {
@@ -417,6 +436,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.sync_focus_to_keyboard(window, cx);
         let Some(now) = self.stop(window, cx) else {
             return false;
         };
@@ -490,6 +510,7 @@ impl Workspace {
     }
 
     fn step_region(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_focus_to_keyboard(window, cx);
         let order = Region::ORDER;
         let now = self.region(window, cx);
         let at = order.iter().position(|r| *r == now).unwrap_or(0);

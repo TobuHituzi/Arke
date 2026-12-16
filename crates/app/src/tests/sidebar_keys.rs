@@ -307,7 +307,7 @@ fn the_keyboard_walk_skips_the_hidden_favorites_not_the_hidden_home(cx: &mut Tes
         let forward = round(&ws, cx, "tab");
         assert_eq!(
             parts(&forward),
-            ["sidebar", "path", "toolbar", "search"],
+            ["list1", "sidebar", "path", "toolbar", "search"],
             "{hidden:?}: {forward:?}"
         );
     }
@@ -561,7 +561,7 @@ fn tab_walks_every_stop_and_shift_tab_walks_back(cx: &mut TestAppContext) {
     let forward = round(&ws, cx, "tab");
     assert_eq!(
         parts(&forward),
-        ["sidebar", "path", "toolbar", "search"],
+        ["list1", "sidebar", "path", "toolbar", "search"],
         "{forward:?}"
     );
     let row = buttons(&forward);
@@ -583,7 +583,7 @@ fn tab_walks_every_stop_and_shift_tab_walks_back(cx: &mut TestAppContext) {
     let back = round(&ws, cx, "shift-tab");
     assert_eq!(
         parts(&back),
-        ["search", "toolbar", "path", "sidebar"],
+        ["search", "toolbar", "path", "sidebar", "list1"],
         "{back:?}"
     );
     let mut reversed = buttons(&back);
@@ -618,7 +618,7 @@ fn tab_goes_on_from_the_search_box_the_path_bar_and_the_tree(cx: &mut TestAppCon
     assert_eq!(stop(&ws, cx), "sidebar");
 
     key(cx, "shift-tab");
-    assert_eq!(stop(&ws, cx), "list0");
+    assert_eq!(stop(&ws, cx), "list1", "the other pane's list is before the sidebar");
     key(cx, "f6");
     assert_eq!(stop(&ws, cx), "sidebar");
     key(cx, "tab");
@@ -626,7 +626,7 @@ fn tab_goes_on_from_the_search_box_the_path_bar_and_the_tree(cx: &mut TestAppCon
     key(cx, "shift-tab");
     assert_eq!(stop(&ws, cx), "sidebar");
     key(cx, "shift-tab");
-    assert_eq!(stop(&ws, cx), "list0");
+    assert_eq!(stop(&ws, cx), "list1");
 }
 
 /// Tab in the list leaves the list: it never moves between items.
@@ -638,7 +638,7 @@ fn tab_in_the_list_does_not_move_between_items(cx: &mut TestAppContext) {
     key(cx, "home");
     let before = view.update(cx, |v, _| v.cursor);
     key(cx, "tab");
-    assert_eq!(stop(&ws, cx), "sidebar");
+    assert_eq!(stop(&ws, cx), "list1", "the other pane's list is the next stop");
     assert_eq!(view.update(cx, |v, _| v.cursor), before);
 }
 
@@ -647,13 +647,9 @@ fn tab_in_the_list_does_not_move_between_items(cx: &mut TestAppContext) {
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn tab_reaches_the_other_pane_and_shift_tab_comes_back(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
-    let left = ws.update(cx, |ws, _| ws.active_view().clone());
-    left.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+    // Both panes are always there: focus the right one's list.
+    ws.update_in(cx, |ws, window, cx| ws.activate_side(1, window, cx));
     cx.run_until_parked();
-    let right = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
-    wait_until(cx, &right, "the new side's first folder", |v| {
-        v.model.as_ref().is_some_and(|m| m.complete)
-    });
     refresh(cx);
     assert_eq!(stop(&ws, cx), "list1", "the new side has the keyboard");
     assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 1);
