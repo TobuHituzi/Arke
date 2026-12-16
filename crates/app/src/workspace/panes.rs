@@ -202,29 +202,84 @@ impl Workspace {
             .min_w_0()
             .h_full()
             .children(title_row)
-            .children(self.tab_strip_under_bar(window, cx))
             .child(self.render_pane_area(window, cx))
             .into_any_element()
     }
 
-    fn render_pane_area(&self, _window: &Window, _cx: &mut Context<Self>) -> AnyElement {
-        // Stage 1: only the focused pane is drawn, full-width. Stage 2 draws both panes with
-        // the divider at `self.ratio`.
+    /// Both panes side by side at `self.ratio`, each with its own strip, the divider between
+    /// them, and the shared preview (the focused pane's) at the right end.
+    fn render_pane_area(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let gap = theme::paper_gap();
+        let shared = self.shared_preview.and_then(|shared| {
+            let host = self.active_view().clone();
+            let preview = host.update(cx, |e, cx| e.render_shared_preview(window, cx))?;
+            Some(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom(gap)
+                    .right(gap)
+                    .w(shared.width)
+                    .child(preview),
+            )
+        });
         div()
+            .relative()
+            .flex()
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(self.active_view().clone())
+            .child(self.pane_column(0, window, cx))
+            .child(self.pane_gutter(cx))
+            .child(self.pane_column(1, window, cx))
+            .children(shared)
             .into_any_element()
     }
 
-    /// The divider between the panes (stage 2 rendering): zero-width, its hit area extending
-    /// into the gap between the two papers, centered on it. Kept here so stage 2 only has to
-    /// place it.
-    #[expect(
-        dead_code,
-        reason = "placed by the two-pane rendering of stage 2 (render_pane_area)"
-    )]
+    /// One pane's column: its tab strip over its active tab. The left column takes the ratio's
+    /// share of what the shared preview leaves; the right one the rest. Just opened in the
+    /// other pane, its tab slides in from the right as it fades in (`open_in_other_pane`).
+    fn pane_column(&self, side: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let reserve = self
+            .shared_preview
+            .map_or(px(0.), crate::explorer::SharedPreview::reserve);
+        let list = div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(self.panes[side].active_view().clone());
+        let list = if side == 1
+            && self.split_cue.0 == Some(self.panes[side].active_view().entity_id())
+        {
+            self.split_cue
+                .1
+                .slide(list, window, crate::motion::ease_out, crate::motion::SLIDE_LG, 0.)
+                .into_any_element()
+        } else {
+            list.into_any_element()
+        };
+        let column = div()
+            .flex()
+            .flex_col()
+            .h_full()
+            .min_w_0()
+            .children(
+                Self::strip_own_row(cx)
+                    .then(|| self.render_tab_strip(side, false, window, cx)),
+            )
+            .child(list);
+        if side == 0 {
+            column
+                .w((self.panes_width_hint() - reserve) * self.ratio)
+                .flex_none()
+                .into_any_element()
+        } else {
+            column.flex_1().into_any_element()
+        }
+    }
+
+    /// The divider between the panes: zero-width, its hit area extending into the gap between
+    /// the two papers, centered on it.
     fn pane_gutter(&self, cx: &mut Context<Self>) -> AnyElement {
         let gap = theme::paper_gap();
         let hit = div()

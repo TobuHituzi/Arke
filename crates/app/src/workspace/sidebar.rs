@@ -287,6 +287,8 @@ pub(super) struct TabRow {
     pub(super) side: usize,
     /// Its index in that pane.
     pub(super) ix: usize,
+    /// Whether it is its pane's shown tab.
+    pub(super) active: bool,
     /// The full path of its folders, on hover (`Workspace::tip_of`).
     pub(super) tip: Option<String>,
     /// The serial of the flash it plays when asked for again in the background.
@@ -940,6 +942,7 @@ impl Workspace {
                     id: tab.id,
                     side,
                     ix,
+                    active: ix == self.panes[side].active,
                     page: page_title.as_ref().map(|&(_, icon)| icon),
                     tip: Self::tip_of(tab, &page_title, cx),
                     titles: vec![title],
@@ -1151,6 +1154,7 @@ mod tab_row_tests {
             pinned,
             side: 0,
             ix: 0,
+            active: false,
             tip: tip.map(str::to_owned),
             flash: None,
             drop_folder: None,

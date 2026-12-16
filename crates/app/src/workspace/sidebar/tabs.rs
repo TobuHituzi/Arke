@@ -433,7 +433,7 @@ impl Sidebar {
         let Some(tab) = tabs.rows.get(ix) else {
             return div().into_any_element();
         };
-        let active = ix == tabs.active;
+        let active = tab.active;
         let split = tab.is_split();
         let group = SharedString::from(format!("tab-{ix}"));
         let titles = tab.titles.clone();
@@ -483,10 +483,13 @@ impl Sidebar {
             .relative()
             // The active tab shares the paper surface with the list.
             .when(active, |d| {
-                // Drawn by the tab once its highlight has travelled here (#605).
+                // Drawn by the tab once its highlight has travelled here (#605). The glide
+                // belongs to the focused pane's strip; the other pane's active tab just
+                // draws the highlight in place.
                 let glide = &self.tabs_glide;
-                d.when(!glide.moving(), |d| d.child(here_layer()))
-                    .child(glide.mark(here_look()))
+                let focused = tab.side == tabs.focused;
+                d.when(!glide.moving() || !focused, |d| d.child(here_layer()))
+                    .when(focused, |d| d.child(glide.mark(here_look())))
                     .text_color(theme::text())
             })
             // Asked for again in the background (middle click): fades out from the accent color.

@@ -190,7 +190,8 @@ fn edges(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (bool, bool) {
 /// dimmed at the ends, and step the strip about a tab at a time.
 #[gpui::test]
 fn scroll_buttons_show_when_the_tabs_overflow(cx: &mut TestAppContext) {
-    let (ws, cx) = strip_with_tabs(cx, 14, 3, 1200.);
+    // Wide enough that three tabs fit the left pane's (half-window) strip.
+    let (ws, cx) = strip_with_tabs(cx, 14, 3, 2400.);
     assert!(
         cx.debug_bounds("strip-scroll-left").is_none()
             && cx.debug_bounds("strip-scroll-right").is_none(),
@@ -200,12 +201,15 @@ fn scroll_buttons_show_when_the_tabs_overflow(cx: &mut TestAppContext) {
     open_more(&ws, cx, 3, 14);
     ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
     settle(cx);
-    let tabs = bounds(cx, "tab-strip-tabs");
+    // The left pane's strip: its first tab sits between the buttons (`tab-strip-tabs` matches
+    // both panes' strips, so it can't be used to tell them apart here).
+    let first_tab = bounds(cx, "tab-0");
+    let tabs = bounds(cx, "tab-strip-tabs-0");
     let left = bounds(cx, "strip-scroll-left");
     let right = bounds(cx, "strip-scroll-right");
     assert!(
-        left.right() <= tabs.left() + px(0.5) && right.left() >= tabs.right() - px(0.5),
-        "the buttons at both ends of the tabs: {left:?} {tabs:?} {right:?}"
+        left.right() <= first_tab.left() + px(0.5) && right.left() >= first_tab.right() - px(0.5),
+        "the buttons at both ends of the tabs: {left:?} {first_tab:?} {right:?}"
     );
     assert_eq!(offset(&ws, cx), px(0.), "the first tab, active, is in view");
     assert_eq!(edges(&ws, cx), (false, true), "only forward at the start");

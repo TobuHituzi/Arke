@@ -76,3 +76,28 @@ after the work (per global /tmp rule); the extracted root is rebuildable from
   `Strip` state is still single (stage 2); API `tabs` is the focused-pane shim (stage 6 adds
   `panes`); `sidebar_keys`/`tabs_and_panes` Windows-only tests were updated by reading, not
   executed here.
+
+### Stage 2 — two panes always drawn (done)
+
+- `render_pane_area` draws both pane columns at `Workspace.ratio` with the divider gutter
+  between them (double-click resets to 50/50, drag clamps to `pane_min`), each column with its
+  own tab strip (`strip: [Strip; 2]`, per-pane scroll/hover/hold/reveal; ids and debug
+  selectors are per-pane: `tab-strip-0/1`, `tab-strip-tabs-0/1`) and the shared preview at the
+  right end following the focused pane. Opening in the other pane slides its tab in (the old
+  split cue).
+- Strip row end: "+" per pane (focuses that pane, then opens the palette); the workspace
+  label/button and layout button only in the left strip. The glide highlight belongs to the
+  focused strip; each pane's active tab is highlighted in its own strip
+  (`TabRow.active`).
+- Title-bar and vertical tab rendering stays forced off (`tabs_in_title` = false,
+  `horizontal_tabs` = true; their settings values are kept and the layout editor still writes
+  them, with no rendering effect). The editor no longer offers the sidebar Tabs piece.
+- Per-pane debug selectors that used to collide across panes are focused-only (`path-bar`,
+  `back`, `forward`, `refresh`, `up`, `pane-row`, `pane-nav`): tests read them as the focused
+  pane's, as before. `pane.split` is now always true, so the view switcher is always folded
+  into the view-options button (pre-existing split behavior in `explorer/view/context_bar.rs`).
+- Tests: `tests/title_bar_tabs.rs` deleted (mode gone); vertical-tabs tests deleted
+  (heading/new-tab-in-heading, sidebar tab list sizing/stack, places-height divider, editor
+  tab-strip-to-title-bar); top_bar widths adjusted to half-window panes; the type-column test
+  un-ignored and passing. Subsets green: tabs, top_bar, dividers, tab_strip, preview_pane,
+  edit_layout, favorites, keyboard_reach.

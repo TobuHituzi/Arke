@@ -471,6 +471,9 @@ const SURFACES: &[Surface] = &[
         name: "sort flyout",
         kind: Kind::Dialog,
         open: |ws, cx| {
+            // A pane is half the window now: wide enough for Sort to be in the row, not in "⋯".
+            cx.simulate_resize(gpui::size(gpui::px(2400.), gpui::px(900.)));
+            cx.run_until_parked();
             row_to(ws, cx, &t!("view.sort"));
             press(cx, "enter");
         },

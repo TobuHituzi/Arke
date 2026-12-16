@@ -633,7 +633,7 @@ impl Explorer {
             .begin(held, held && window.last_input_was_keyboard());
         // Up, the folder's or the selection's actions, the view buttons.
         let up = super::ghost_button(
-            "up",
+            if self.pane.active { "up" } else { "up-inactive" },
             Icon::ArrowUp,
             can_up,
             t!("nav.up"),
@@ -653,9 +653,16 @@ impl Explorer {
         let this = cx.entity().downgrade();
         // A right click no button of the row takes (Up, the room around it) opens the bar's menu
         // too, so "Edit layout…" is within reach of the whole bar.
+        let focused_pane = self.pane.active;
         Self::bar_space(div(), cx)
             .id("pane-row")
-            .debug_selector(|| "pane-row".to_owned())
+            .debug_selector(move || {
+                if focused_pane {
+                    "pane-row".to_owned()
+                } else {
+                    "pane-row-inactive".to_owned()
+                }
+            })
             .a11y(gpui::Role::Toolbar, t!("a11y.toolbar"))
             .a11y_announce(|| said)
             // Only while F6 put the keyboard here, so a click leaves it where it was.

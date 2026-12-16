@@ -232,9 +232,9 @@ fn hovered_tab(scroll: &ScrollHandle, window: &Window, cx: &App) -> Option<usize
 }
 
 impl Workspace {
-    /// A press on the scroll button at one end of the strip.
-    fn scroll_strip(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let scroll = &self.strip.scroll;
+    /// A press on the scroll button at one end of pane `side`'s strip.
+    fn scroll_strip(&mut self, side: usize, forward: bool, cx: &mut Context<Self>) {
+        let scroll = &self.strip[side].scroll;
         let view = scroll.bounds();
         let items: Vec<(Pixels, Pixels)> = (0..scroll.children_count())
             .filter_map(|ix| scroll.bounds_for_item(ix))
@@ -257,18 +257,19 @@ impl Workspace {
     /// The scroll button at the start (`forward` false) or the end of the strip, drawn while the
     /// tabs overflow; dimmed once the strip is scrolled all the way that way (#541).
     pub(super) fn strip_scroll_button(
+        side: usize,
         forward: bool,
         enabled: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (id, label) = if forward {
+        let (name, label) = if forward {
             ("strip-scroll-right", t!("sidebar.scroll_tabs_right"))
         } else {
             ("strip-scroll-left", t!("sidebar.scroll_tabs_left"))
         };
         div()
-            .id(id)
-            .debug_selector(|| id.to_owned())
+            .id((name, side))
+            .debug_selector(|| name.to_owned())
             .a11y_button(label)
             .a11y_disabled(!enabled)
             .w(theme::s_24())
@@ -282,7 +283,7 @@ impl Workspace {
                 d.cursor_pointer()
                     .hover(|s| s.bg(theme::wash_strong()))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.scroll_strip(forward, cx);
+                        this.scroll_strip(side, forward, cx);
                     }))
             })
             .child(
@@ -308,9 +309,9 @@ impl Workspace {
     /// view), or another tab is under the pointer. `drawn` is what this frame's buttons were
     /// drawn from. It settles at once: neither depends on what it changes (a hovered tab's title
     /// gives way inside the tab, which keeps its width).
-    pub(super) fn strip_watch(&self, drawn: StripEdges) -> AnyElement {
-        let scroll = self.strip.scroll.clone();
-        let hovered = Rc::clone(&self.strip.hovered);
+    pub(super) fn strip_watch(&self, side: usize, drawn: StripEdges) -> AnyElement {
+        let scroll = self.strip[side].scroll.clone();
+        let hovered = Rc::clone(&self.strip[side].hovered);
         let drawn_hover = hovered.get();
         canvas(
             move |_, window, cx| {
@@ -332,8 +333,8 @@ impl Workspace {
     /// The width an unpinned tab on top is given (it shrinks from there, see `TAB_MIN_W`): the
     /// width of the tab just closed with the mouse while the pointer stays on the strip (#488),
     /// else the usual one.
-    pub(super) fn unpinned_tab_width(&self) -> Pixels {
-        self.strip
+    pub(super) fn unpinned_tab_width(&self, side: usize) -> Pixels {
+        self.strip[side]
             .hold
             .get()
             .unwrap_or_else(|| theme::scaled_px(200.))
@@ -341,27 +342,27 @@ impl Workspace {
 
     /// The tab `ix` on top is about to be closed with the mouse: the tabs left keep its width.
     /// Closing another one meanwhile keeps the first width, so the strip doesn't creep.
-    pub(super) fn hold_tab_widths(&self, ix: usize) {
-        if self.strip.hold.get().is_some() {
+    pub(super) fn hold_tab_widths(&self, side: usize, ix: usize) {
+        if self.strip[side].hold.get().is_some() {
             return;
         }
         let width = self
-            .strip
+            .strip[side]
             .scroll
             .bounds_for_item(ix)
             .map(|b| b.size.width)
             .filter(|w| *w > Pixels::ZERO);
-        self.strip.hold.set(width);
+        self.strip[side].hold.set(width);
     }
 
     /// The tabs take their normal widths again. Whether they were held.
-    pub(super) fn release_tab_widths(&self) -> bool {
-        self.strip.hold.take().is_some()
+    pub(super) fn release_tab_widths(&self, side: usize) -> bool {
+        self.strip[side].hold.take().is_some()
     }
 
     /// The pointer left the strip: the held widths go.
-    pub(super) fn strip_left(&mut self, cx: &mut Context<Self>) {
-        if self.release_tab_widths() {
+    pub(super) fn strip_left(&mut self, side: usize, cx: &mut Context<Self>) {
+        if self.release_tab_widths(side) {
             cx.notify();
         }
     }
@@ -369,8 +370,7 @@ impl Workspace {
     /// Whether tab `(side, ix)` on top shows its close button: it is its pane's active tab and
     /// that pane is focused, or the pointer rests on it in this (the focused pane's) strip.
     pub(super) fn strip_close_shown(&self, side: usize, ix: usize) -> bool {
-        (side == self.focused && ix == self.panes[side].active)
-            || (side == self.focused && self.strip.hovered.get() == Some(ix))
+        ix == self.panes[side].active || self.strip[side].hovered.get() == Some(ix)
     }
 
     /// A click on the strip's top edge (maximized, tabs in the title bar): the tab under the
@@ -383,7 +383,7 @@ impl Workspace {
     ) {
         let places: Vec<(Pixels, Pixels)> = (0..self.panes[self.focused].tabs.len())
             .map(|ix| {
-                self.strip
+                self.strip[self.focused]
                     .scroll
                     .bounds_for_item(ix)
                     .map_or((Pixels::ZERO, Pixels::ZERO), |b| (b.left(), b.right()))
@@ -414,17 +414,17 @@ fn tab_in_column(places: &[(Pixels, Pixels)], x: Pixels) -> Option<usize> {
 impl Workspace {
     /// The strip's scroll offset (0 or less).
     pub(crate) fn strip_offset_for_test(&self) -> Pixels {
-        self.strip.scroll.offset().x
+        self.strip[self.focused].scroll.offset().x
     }
 
     /// The strip's largest scroll offset.
     pub(crate) fn strip_max_offset_for_test(&self) -> Pixels {
-        self.strip.scroll.max_offset().x
+        self.strip[self.focused].scroll.max_offset().x
     }
 
     /// Whether the strip's back and forward buttons work.
     pub(crate) fn strip_edges_for_test(&self) -> (bool, bool) {
-        let edges = StripEdges::of(&self.strip.scroll);
+        let edges = StripEdges::of(&self.strip[self.focused].scroll);
         (edges.back, edges.forward)
     }
 }

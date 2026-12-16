@@ -3,7 +3,7 @@
 //! on a tab go into its folder (#32), and tabs and folders dragged onto the favorites or the
 //! pinned list are added there (`workspace/pindrop.rs`).
 
-use gpui::{ExternalPaths, FileDropEvent, Modifiers, MouseButton, Point, point, px, size};
+use gpui::{ExternalPaths, FileDropEvent, Modifiers, MouseButton, Point, point, px};
 
 use super::*;
 use crate::settings::{SettingsStore, TabLayout};

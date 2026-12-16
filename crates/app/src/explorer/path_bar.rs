@@ -1145,9 +1145,17 @@ impl Explorer {
         // the buttons around it. Its line is there in every state, clear at rest, so nothing
         // moves when it shows.
         let (fill, line) = path_field(self.path_bar.editing);
+        let focused_pane = self.pane.active;
         let bar = div()
             .id("path-bar")
-            .debug_selector(|| "path-bar".to_owned())
+            // Tests read "path-bar" as the focused pane's bar; both panes draw one now.
+            .debug_selector(move || {
+                if focused_pane {
+                    "path-bar".to_owned()
+                } else {
+                    "path-bar-inactive".to_owned()
+                }
+            })
             .a11y(gpui::Role::Toolbar, t!("a11y.address"))
             .relative()
             .flex_1()

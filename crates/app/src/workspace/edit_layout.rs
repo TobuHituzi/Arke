@@ -327,19 +327,20 @@ fn drawn_among(item: Item, s: &Settings, scene: Scene) -> Vec<Item> {
     if region == Region::Nav {
         return layout::nav_order(layout::nav_item_place(item, s), s);
     }
-    let vertical = s.tab_layout == TabLayout::Vertical;
+    // The tabs are always on top in this model (the setting is ignored in rendering), so the
+    // sidebar's Tabs piece is never drawn to move or hide.
     layout::order(region, s)
         .into_iter()
-        .filter(|i| scene.shows(*i) && (*i != Item::Tabs || vertical))
+        .filter(|i| scene.shows(*i) && *i != Item::Tabs)
         .collect()
 }
 
 impl Arrangement {
     fn of(s: &Settings, scene: Scene) -> Self {
-        let horizontal = s.tab_layout == TabLayout::Horizontal;
         let mut sections = Vec::new();
         for item in layout::order(Region::Sidebar, s) {
-            if item == Item::Tabs && horizontal {
+            // The tabs section is never drawn (tabs are always on top now).
+            if item == Item::Tabs {
                 continue;
             }
             sections.push(item);

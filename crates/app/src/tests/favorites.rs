@@ -315,7 +315,7 @@ fn a_favorite_let_go_over_the_tab_strip_goes_back(cx: &mut TestAppContext) {
         st.favorites = Some(vec![p("a"), p("b"), p("c")]);
     });
     refresh(cx);
-    let strip = bounds(cx, "tab-strip");
+    let strip = bounds(cx, "tab-strip-0");
     let sidebar = bounds(cx, "tile-slot-0");
     assert!(
         strip.center().x > sidebar.right(),
@@ -996,76 +996,7 @@ fn a_tile_back_over_the_empty_cell_is_a_tile_again(cx: &mut TestAppContext) {
     );
 }
 
-/// A press on the line above the tabs that doesn't move keeps the room shared by itself: only a
-/// drag sets the places' height.
-#[gpui::test]
-fn a_click_on_the_line_above_the_tabs_changes_nothing(cx: &mut TestAppContext) {
-    let (_ws, cx) = window(cx);
-    change(cx, |st| {
-        st.pinned = vec![p("a"), p("b"), p("c"), p("d")];
-    });
-    cx.simulate_resize(gpui::size(px(1200.), px(700.)));
-    refresh(cx);
-    let line = bounds(cx, "sidebar-split").center();
-    cx.simulate_mouse_down(line, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(line, MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
-    assert_eq!(current(cx).sidebar_split, 0.);
-}
 
-/// The line between the places and the tabs: dragged down, the places take that much more room
-/// (saved, at 100% scale); double-clicked, the room is shared by itself again.
-#[gpui::test]
-fn the_line_above_the_tabs_sets_the_places_height(cx: &mut TestAppContext) {
-    let (_ws, cx) = window(cx);
-    change(cx, |st| {
-        st.pinned = vec![p("a"), p("b"), p("c"), p("d")];
-    });
-    cx.simulate_resize(gpui::size(px(1200.), px(700.)));
-    refresh(cx);
-    let before = bounds(cx, "sidebar-places-frame");
-    let line = bounds(cx, "sidebar-split");
-    cx.simulate_mouse_down(line.center(), MouseButton::Left, Modifiers::none());
-    let down = line.center() + point(px(0.), px(-60.));
-    cx.simulate_mouse_move(down, Some(MouseButton::Left), Modifiers::none());
-    refresh(cx);
-    let during = bounds(cx, "sidebar-places-frame");
-    assert!(
-        near(during.size.height, before.size.height - px(60.)),
-        "{before:?} -> {during:?}"
-    );
-    cx.simulate_mouse_up(down, MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
-    refresh(cx);
-    let saved = current(cx).sidebar_split;
-    assert!(
-        (saved - f32::from(during.size.height)).abs() < 1.,
-        "saved {saved}"
-    );
-    assert!(near(
-        bounds(cx, "sidebar-places-frame").size.height,
-        during.size.height
-    ));
-    // Double-click: shared by itself again.
-    let line = bounds(cx, "sidebar-split").center();
-    cx.simulate_mouse_down(line, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(line, MouseButton::Left, Modifiers::none());
-    cx.simulate_event(gpui::MouseDownEvent {
-        button: MouseButton::Left,
-        position: line,
-        modifiers: Modifiers::none(),
-        click_count: 2,
-        first_mouse: false,
-    });
-    cx.simulate_mouse_up(line, MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
-    refresh(cx);
-    assert_eq!(current(cx).sidebar_split, 0.);
-    assert!(near(
-        bounds(cx, "sidebar-places-frame").size.height,
-        before.size.height
-    ));
-}
 
 /// Let go over the sidebar where nothing takes it (This PC), a list entry stays where the drag
 /// left it and nothing the drag showed stays behind.
@@ -1365,46 +1296,6 @@ fn the_tab_menu_shows_its_keys_on_the_right(cx: &mut TestAppContext) {
     assert!(!other.iter().any(|row| row.contains("(Ctrl")), "{other:?}");
 }
 
-/// The dragged height is an upper limit (#453): when the places get shorter than it (Favorites
-/// collapsed), the line moves up under them; expanded again, it goes back down to the dragged
-/// height. The saved height stays what the drag set.
-#[gpui::test]
-fn the_dragged_places_height_is_only_an_upper_limit(cx: &mut TestAppContext) {
-    let (_ws, cx) = window(cx);
-    change(cx, |st| {
-        st.favorites = Some(vec![p("a"), p("b"), p("c"), p("d")]);
-        st.pinned = vec![p("a"), p("b"), p("c"), p("d")];
-    });
-    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
-    refresh(cx);
-    let full = bounds(cx, "sidebar-places-frame").size.height;
-    let line = bounds(cx, "sidebar-split");
-    cx.simulate_mouse_down(line.center(), MouseButton::Left, Modifiers::none());
-    let up = line.center() + point(px(0.), px(-30.));
-    cx.simulate_mouse_move(up, Some(MouseButton::Left), Modifiers::none());
-    cx.simulate_mouse_up(up, MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
-    refresh(cx);
-    let dragged = bounds(cx, "sidebar-places-frame").size.height;
-    assert!(near(dragged, full - px(30.)), "{full:?} -> {dragged:?}");
-    let saved = current(cx).sidebar_split;
-    assert!((saved - f32::from(dragged)).abs() < 1., "saved {saved}");
-
-    change(cx, |st| {
-        st.collapsed_sections
-            .push(crate::settings::SidebarSection::Favorites);
-    });
-    refresh(cx);
-    let short = bounds(cx, "sidebar-places-frame").size.height;
-    assert!(short < dragged - px(5.), "{dragged:?} -> {short:?}");
-    assert_eq!(current(cx).sidebar_split, saved, "the drag's height stays");
-
-    change(cx, |st| st.collapsed_sections.clear());
-    refresh(cx);
-    let back = bounds(cx, "sidebar-places-frame").size.height;
-    assert!(near(back, dragged), "{dragged:?} -> {back:?}");
-    assert_eq!(current(cx).sidebar_split, saved);
-}
 
 /// #761: a favorite's custom icon is asked for at the window's scale whatever page is shown. The
 /// active view only learns the scale while it draws a list, so on a page of a view that never

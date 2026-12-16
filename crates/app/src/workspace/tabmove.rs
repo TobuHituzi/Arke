@@ -42,9 +42,8 @@ pub(super) enum AreaPart {
     ListHead,
     /// The empty space under the last tab of the vertical list.
     ListEnd,
-    /// A pane's horizontal tab strip (`side` in the variant's use at the recorder: both panes
-    /// record under this one part, their union being the tab area).
-    Strip,
+    /// A pane's horizontal tab strip (by pane side).
+    Strip(usize),
 }
 
 /// Where each tab and the tab area were drawn in the last frame, in window coordinates.

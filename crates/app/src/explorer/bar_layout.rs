@@ -127,7 +127,7 @@ impl Explorer {
                         .mark_here(div(), Mark::Item(Item::Back))
                         .on_mouse_down(MouseButton::Right, history(true))
                         .child(ghost_button(
-                            "back",
+                            if self.pane.active { "back" } else { "back-inactive" },
                             Icon::ArrowLeft,
                             can_back,
                             t!("nav.back"),
@@ -140,7 +140,7 @@ impl Explorer {
                         .mark_here(div(), Mark::Item(Item::Forward))
                         .on_mouse_down(MouseButton::Right, history(false))
                         .child(ghost_button(
-                            "forward",
+                            if self.pane.active { "forward" } else { "forward-inactive" },
                             Icon::ArrowRight,
                             can_forward,
                             t!("nav.forward"),
@@ -152,7 +152,7 @@ impl Explorer {
                     Item::Refresh => self.bar_item(
                         Item::Refresh,
                         ghost_button_signal(
-                            "refresh",
+                            if self.pane.active { "refresh" } else { "refresh-inactive" },
                             Icon::Refresh,
                             self.refresh_tinted(),
                             can_refresh,
@@ -172,9 +172,16 @@ impl Explorer {
                 }
             })
             .collect();
+        let focused_pane = self.pane.active;
         Some(
             div()
-                .debug_selector(|| "pane-nav".to_owned())
+                .debug_selector(move || {
+                    if focused_pane {
+                        "pane-nav".to_owned()
+                    } else {
+                        "pane-nav-inactive".to_owned()
+                    }
+                })
                 .flex()
                 .flex_none()
                 .items_center()

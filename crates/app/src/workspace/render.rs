@@ -497,8 +497,8 @@ impl Workspace {
     /// While tabs closed with the mouse keep their widths (#488): watches the window's pointer
     /// and lets them go once it is off the strip. The tabs over the strip take its hover, so the
     /// strip's own hover can't tell.
-    fn strip_leave_watch(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.strip.hold.get()?;
+    fn strip_leave_watch(&self, side: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.strip[side].hold.get()?;
         let ws = cx.entity().downgrade();
         Some(
             gpui::canvas(
@@ -506,7 +506,7 @@ impl Workspace {
                 move |bounds, (), window, _| {
                     window.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, _, cx| {
                         if phase == gpui::DispatchPhase::Capture && !bounds.contains(&e.position) {
-                            let _ = ws.update(cx, Self::strip_left);
+                            let _ = ws.update(cx, |this, cx| this.strip_left(side, cx));
                         }
                     });
                 },
@@ -551,7 +551,7 @@ impl Workspace {
                     // Down to a width that keeps the titles apart (#533); past that the strip
                     // scrolls.
                     .when(!pinned && !in_title, |d| {
-                        d.w(self.unpinned_tab_width())
+                        d.w(self.unpinned_tab_width(side))
                             .min_w(crate::theme::scaled_px(tabstrip::TAB_MIN_W))
                             .flex_shrink(1.)
                     })
@@ -561,7 +561,7 @@ impl Workspace {
                         d.w(if pinned {
                             crate::theme::scaled_px(tabstrip::PINNED_TAB_W)
                         } else {
-                            self.unpinned_tab_width()
+                            self.unpinned_tab_width(side)
                         })
                             .min_w(crate::theme::scaled_px(tabstrip::TITLE_TAB_MIN_W))
                             .flex_shrink(1.)
@@ -575,13 +575,13 @@ impl Workspace {
             })
             .collect();
         // The active tab is scrolled into view each time it changes (opened, switched to with keys).
-        let scroll = &self.strip.scroll;
+        let scroll = &self.strip[side].scroll;
         // Again when the strip changes width (the window was made narrower, say).
         let reveal = (self.panes[side].active, scroll.bounds().size.width);
-        if self.strip.revealed.get() != Some(reveal) {
+        if self.strip[side].revealed.get() != Some(reveal) {
             // Once the tabs were laid out (the first frame after opening has no places yet).
             if scroll.bounds_for_item(self.panes[side].active).is_some() {
-                self.strip.revealed.set(Some(reveal));
+                self.strip[side].revealed.set(Some(reveal));
                 scroll.scroll_to_item(self.panes[side].active);
             } else if reveal.1 <= px(0.) {
                 // Not laid out yet: once more next frame (never in a loop).
@@ -593,15 +593,15 @@ impl Workspace {
         let edges = tabstrip::StripEdges::of(scroll);
         let strip_w = in_title.then(|| self.title_strip_width()).flatten();
         let strip = div()
-            .id("tab-strip")
-            .debug_selector(|| "tab-strip".to_owned())
+            .id(("tab-strip", side))
+            .debug_selector(move || format!("tab-strip-{side}"))
             .relative()
-            .child(self.tab_area_recorder(tabmove::AreaPart::Strip))
+            .child(self.tab_area_recorder(tabmove::AreaPart::Strip(side)))
             .a11y(gpui::Role::TabList, self.tabs_label(cx))
             // Dropping a tab between tabs or on the empty space to the right moves it to the end.
             .on_drop(cx.listener(Self::drop_tab_at_end))
             // Tabs closed with the mouse keep their widths until the pointer leaves (#488).
-            .children(self.strip_leave_watch(cx))
+            .children(self.strip_leave_watch(side, cx))
             .flex()
             .items_center()
             .gap(theme::s_4());
@@ -619,10 +619,12 @@ impl Workspace {
         };
         strip
             .when(edges.overflow && !in_title, |d| {
-                d.child(Self::strip_scroll_button(false, edges.back, cx))
+                d.child(Self::strip_scroll_button(side, false, edges.back, cx))
             })
-            // Under the tabs: where the active tab's highlight travels.
-            .child(self.sidebar.read(cx).tabs_glide.layer(scroll.clone()))
+            // Under the tabs: where the focused pane's active tab highlight travels.
+            .when(side == self.focused, |d| {
+                d.child(self.sidebar.read(cx).tabs_glide.layer(scroll.clone()))
+            })
             // A drag resting at either end scrolls the tabs that way.
             .children(crate::explorer::edge_scroller(
                 scroll.clone(),
@@ -633,8 +635,8 @@ impl Workspace {
             // the last ones being cut off.
             .child(
                 div()
-                    .id("tab-strip-tabs")
-                    .debug_selector(|| "tab-strip-tabs".to_owned())
+                    .id(("tab-strip-tabs", side))
+                    .debug_selector(move || format!("tab-strip-tabs-{side}"))
                     .flex()
                     .items_center()
                     .gap(theme::s_4())
@@ -646,12 +648,12 @@ impl Workspace {
                     .children(tabs),
             )
             .when(edges.overflow && !in_title, |d| {
-                d.child(Self::strip_scroll_button(true, edges.forward, cx))
+                d.child(Self::strip_scroll_button(side, true, edges.forward, cx))
                     // Every tab, to pick one without scrolling to it: as in the title bar.
-                    .child(Self::all_tabs_list(tabstrip::TitleFold::KEPT, cx))
+                    .child(Self::all_tabs_list(side, tabstrip::TitleFold::KEPT, cx))
             })
             // After the tabs, so it reads their layout of this frame.
-            .when(in_title, |d| d.child(self.strip_watch(edges)))
+            .when(in_title, |d| d.child(self.strip_watch(side, edges)))
             // Maximized, the screen's top edge is the pointer's stop: the tabs reach it, where the
             // title row's drag area would take the click and start moving the window (#1095).
             .when(in_title && window.is_maximized(), |d| {
@@ -672,20 +674,22 @@ impl Workspace {
                         })),
                 )
             })
-            .when(!in_title, |d| d.children(self.strip_row_end(edges, cx)))
+            .when(!in_title, |d| d.children(self.strip_row_end(side, edges, cx)))
             .into_any_element()
     }
 
-    /// What the strip's own row has after the tabs: "+", the drag area, the saved workspace's
-    /// name with the Workspaces button, and the tab layout button.
+    /// What a pane strip's own row has after its tabs: "+", its drag area, and (in the left
+    /// pane's strip only, once per window) the saved workspace's name with the Workspaces
+    /// button and the tab layout button.
     fn strip_row_end(
         &self,
+        side: usize,
         edges: tabstrip::StripEdges,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut end = vec![
             div()
-                .id("strip-new-tab")
+                .id(("strip-new-tab", side))
                 .debug_selector(|| "strip-new-tab".to_owned())
                 .a11y_button(t!("sidebar.new_tab"))
                 .aria_keyshortcuts("Ctrl+T")
@@ -703,27 +707,32 @@ impl Workspace {
                         .size(theme::icon())
                         .text_color(theme::text_muted()),
                 )
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    // "+" belongs to this pane: focus it first, then the palette (which opens
+                    // in the focused pane).
+                    this.activate_side(side, window, cx);
                     this.open_palette(&OpenPalette, window, cx);
                 }))
                 .into_any_element(),
-            strip_drag_area(cx)
+            strip_drag_area(side, cx)
                 .debug_selector(|| "strip-drag".to_owned())
                 .flex_1()
                 .min_w(theme::s_32())
                 .h_full()
                 .into_any_element(),
         ];
-        // The saved workspace this window shows, muted before its button (#269).
-        end.extend(self.workspace_label(cx).map(|label| {
-            label
-                .max_w(crate::theme::scaled_px(160.))
-                .into_any_element()
-        }));
-        end.push(Self::workspaces_button(cx.entity().downgrade()).into_any_element());
-        end.push(sidebar::tab_layout_button(true).into_any_element());
+        if side == 0 {
+            // The saved workspace this window shows, muted before its button (#269).
+            end.extend(self.workspace_label(cx).map(|label| {
+                label
+                    .max_w(crate::theme::scaled_px(160.))
+                    .into_any_element()
+            }));
+            end.push(Self::workspaces_button(cx.entity().downgrade()).into_any_element());
+            end.push(sidebar::tab_layout_button(true).into_any_element());
+        }
         // After the tabs, so it reads their layout of this frame.
-        end.push(self.strip_watch(edges));
+        end.push(self.strip_watch(side, edges));
         end
     }
 }

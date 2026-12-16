@@ -130,7 +130,7 @@ impl Workspace {
 
     /// Which of the title row's buttons stay on it, from where the row was laid out last.
     fn title_fold(&self) -> tabstrip::TitleFold {
-        let cells = &self.strip.title;
+        let cells = &self.strip[self.focused].title;
         tabstrip::title_fold(
             cells.row.get(),
             cells.tail.get() + tabstrip::title_chrome(),
@@ -147,7 +147,7 @@ impl Workspace {
     /// the row is full, and the drag area is what is left over. `None` before the row was laid
     /// out (the strip then takes its content's width).
     pub(super) fn title_strip_width(&self) -> Option<gpui::Pixels> {
-        let cells = &self.strip.title;
+        let cells = &self.strip[self.focused].title;
         let row = cells.row.get();
         if row <= gpui::Pixels::ZERO {
             return None;
@@ -171,7 +171,7 @@ impl Workspace {
                 if tab.pinned {
                     theme::scaled_px(tabstrip::PINNED_TAB_W)
                 } else {
-                    self.unpinned_tab_width()
+                    self.unpinned_tab_width(self.focused)
                 }
             })
             .fold(gap, |sum, w| sum + w + gap);
@@ -181,9 +181,9 @@ impl Workspace {
     /// The window's title row with the tab strip in it (see the module docs), over the panes or
     /// the page the active tab shows.
     pub(super) fn render_title_tabs(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let cells = self.strip.title.clone();
+        let cells = self.strip[self.focused].title.clone();
         let fold = self.title_fold();
-        let edges = tabstrip::StripEdges::of(&self.strip.scroll);
+        let edges = tabstrip::StripEdges::of(&self.strip[self.focused].scroll);
         // The list shows the tabs that don't fit, and what the row had no room for.
         let list = edges.overflow || !fold.workspaces || !fold.new_tab;
         let ops = self
@@ -213,7 +213,7 @@ impl Workspace {
                     .child(drag_area("title-ws-end", cx).flex_none().w(theme::s_4()).h_full())
             })
             .child(self.render_tab_strip(self.focused, true, window, cx))
-            .when(list, |d| d.child(Self::all_tabs_list(fold, cx)))
+            .when(list, |d| d.child(Self::all_tabs_list(self.focused, fold, cx)))
             .when(fold.new_tab, |d| d.child(Self::title_new_tab(cx)))
             // The empty title bar: the window's drag area, never narrower than its minimum.
             .child(
@@ -317,8 +317,13 @@ impl Workspace {
     }
 
     /// "All tabs": lists every tab to switch to, with what the row had no room for (`fold`).
-    pub(super) fn all_tabs_list(fold: tabstrip::TitleFold, cx: &mut Context<Self>) -> AnyElement {
-        crate::components::IconButton::new("all-tabs", Icon::ChevronRight, t!("tabs.all"))
+    pub(super) fn all_tabs_list(
+        side: usize,
+        fold: tabstrip::TitleFold,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        crate::components::IconButton::new(("all-tabs", side), Icon::ChevronRight, t!("tabs.all"))
+            .selector("all-tabs")
             .turn(std::f32::consts::FRAC_PI_2)
             .into_div()
             .tooltip_below(t!("tabs.all").into_owned())

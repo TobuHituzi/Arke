@@ -322,49 +322,6 @@ fn every_pane_bar_button_is_on_the_editors_bar(cx: &mut TestAppContext) {
     assert_eq!(actions(cx)[..3], ["paste", "cut", "new_folder"]);
 }
 
-/// The dock offers the tabs' three places as pictures, with the tabs in the sidebar too (#388):
-/// the title bar takes them from the sidebar at once, their own row takes them back, and the
-/// sidebar again, from the mouse or the keyboard; screen readers hear where they went.
-#[gpui::test]
-fn the_tab_strip_goes_to_the_title_bar_and_back(cx: &mut TestAppContext) {
-    let (_ws, _view, cx) = open(cx);
-    edit(cx);
-    assert_eq!(current(cx).tab_layout, TabLayout::Vertical);
-    click(cx, "layout-strip-title");
-    assert_eq!(
-        current(cx).tab_layout,
-        TabLayout::Horizontal,
-        "moved on top"
-    );
-    assert_eq!(current(cx).tab_strip_place, TabStripPlace::TitleBar);
-    assert!(
-        drawn(cx, "title-drag"),
-        "the window has the tabs in its title bar"
-    );
-    let tabs = t!("sidebar.tabs").into_owned();
-    let said =
-        |place: &str| t!("layout.moved", name = tabs.clone(), position = t!(place)).into_owned();
-    assert!(told(cx, &said("layout.place_title_bar")));
-
-    tab_to(cx, &t!("layout.place_own_row"));
-    cx.simulate_keystrokes("enter");
-    settle(cx);
-    assert_eq!(current(cx).tab_strip_place, TabStripPlace::OwnRow);
-    assert!(told(cx, &said("layout.place_own_row")));
-    click(cx, "layout-done");
-    // The panes' title row is "title-row" too; only the window's own (tabs in the title bar)
-    // has the drag area.
-    assert!(!drawn(cx, "title-drag"), "the tabs stay in their own row");
-    assert!(drawn(cx, "tab-strip"));
-
-    // And back to the sidebar, without leaving the editor for the sidebar's own button.
-    edit(cx);
-    click(cx, "layout-tabs-side");
-    assert_eq!(current(cx).tab_layout, TabLayout::Vertical);
-    assert!(told(cx, &said("settings.tabs_side")));
-    click(cx, "layout-done");
-    assert!(!drawn(cx, "tab-strip"), "the tabs are in the sidebar");
-}
 
 /// Dragged to the bin, a button or a section is hidden: the window stops drawing it, but in
 /// the editor it keeps its place, faded; a click there shows it again. The tabs can't be hidden:
@@ -384,16 +341,8 @@ fn the_bin_hides_and_a_click_shows(cx: &mut TestAppContext) {
     assert!(drawn(cx, "hidden-section-network"), "faded where it was");
     assert!(over(cx, "layout-piece-network", "hidden-section-network"));
 
-    let refused = t!("layout.cant_hide", name = t!("sidebar.tabs")).into_owned();
-    let at = hold(cx, "layout-piece-tabs", "layout-tray");
-    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
-    settle(cx);
-    assert_eq!(
-        current(cx).hidden_sections,
-        [SidebarSection::Network],
-        "the tabs stay"
-    );
-    assert!(told(cx, &refused));
+    // (The tabs piece this once also tried to hide is gone: tabs are always on top now,
+    // not a sidebar section the editor arranges.)
     drag(cx, "layout-piece-back", "layout-tray");
     assert_eq!(current(cx).nav_hidden, ["back"]);
     click(cx, "layout-piece-back");

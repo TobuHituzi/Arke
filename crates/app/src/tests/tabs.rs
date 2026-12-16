@@ -4142,7 +4142,6 @@ fn ctrl_click_opens_pages_in_background_tabs(cx: &mut TestAppContext) {
 /// A split pane drops the Type column only when its columns leave Name less than its minimum:
 /// switched on, it shows in panes with room for it, as the setting says, and not in narrow ones.
 #[gpui::test]
-#[ignore = "stage 2: both panes are drawn (stage 1 draws the focused pane full-width)"]
 fn split_panes_show_the_type_column_when_there_is_room(cx: &mut TestAppContext) {
     use crate::prefs::Col;
     let fs = folders(&[r"C:\a", r"C:\b"]);

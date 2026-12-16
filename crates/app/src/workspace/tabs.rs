@@ -252,7 +252,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> usize {
         let tab = self.make_tab(path, None, Instant::now(), window, cx);
-        self.release_tab_widths();
+        self.release_tab_widths(side);
         let at = at.clamp(self.panes[side].pinned_count(), self.panes[side].tabs.len());
         self.panes[side].tabs.insert(at, tab);
         if activate {
@@ -371,8 +371,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if Self::horizontal_tabs(cx) && self.panes[side].tabs.len() > 1 && side == self.focused {
-            self.hold_tab_widths(ix);
+        if Self::horizontal_tabs(cx) && self.panes[side].tabs.len() > 1 {
+            self.hold_tab_widths(side, ix);
         }
         self.close_tab_in(side, ix, window, cx);
     }

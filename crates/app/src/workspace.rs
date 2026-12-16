@@ -474,8 +474,8 @@ pub(crate) struct Workspace {
     tab_drag: tabdrag::TabDrag,
     /// Where the tabs were drawn last, for a tab dropped here from another window.
     tab_layout: Rc<std::cell::RefCell<tabmove::TabLayoutCache>>,
-    /// Tabs on top: the strip's scroll and hover (`tabstrip.rs` keeps it).
-    strip: tabstrip::Strip,
+    /// Tabs on top: each pane's strip scroll and hover (`tabstrip.rs` keeps it).
+    strip: [tabstrip::Strip; 2],
     /// The layout editor while it is open (`edit_layout.rs`).
     edit: Option<edit_layout::Editor>,
     /// Redraws when the shared state the window draws from changes (any window may change it):
@@ -717,7 +717,7 @@ impl Workspace {
             tab_ghost: None,
             tab_drag: tabdrag::TabDrag::default(),
             tab_layout: Rc::default(),
-            strip: tabstrip::Strip::default(),
+            strip: [tabstrip::Strip::default(), tabstrip::Strip::default()],
             edit: None,
             _redraw: redraw,
             last_viewport_width: crate::theme::scaled_px(1200.),
@@ -898,9 +898,9 @@ fn drag_area_of(id: &'static str, ws: gpui::WeakEntity<Workspace>) -> gpui::Stat
 
 /// The tab strip's own row after its tabs: a drag area whose right click is the window menu with
 /// "Edit layout…" at its end, so the editor is reachable from a place that can't be hidden.
-fn strip_drag_area(cx: &mut Context<Workspace>) -> gpui::Stateful<gpui::Div> {
+fn strip_drag_area(side: usize, cx: &mut Context<Workspace>) -> gpui::Stateful<gpui::Div> {
     drag_area_opening(
-        "strip-drag",
+        if side == 0 { "strip-drag-0" } else { "strip-drag-1" },
         cx.entity().downgrade(),
         Workspace::open_strip_menu,
     )
