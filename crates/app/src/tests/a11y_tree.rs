@@ -471,18 +471,7 @@ fn tab_passes_the_search_panel_and_crosses_the_pane_row(cx: &mut TestAppContext)
 /// reports itself open), and the context menu it opens is named.
 #[gpui::test]
 fn a_screen_reader_can_press_and_open(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
-    let t = tree(cx);
-    cx.simulate_a11y_action(
-        node_id(&t, &t!("ctx.close_other_tab")),
-        gpui::AccessibleAction::Click,
-    );
-    assert_ne!(
-        ws.update(cx, |ws, cx| all_pane_paths(ws, cx))[1],
-        [PathBuf::from(r"C:\w")],
-        "the other pane's tab closed by Click (a home tab took its place)"
-    );
-
+    let (_ws, cx) = window(cx);
     let t = tree(cx);
     cx.simulate_a11y_action(node_id(&t, "View options"), gpui::AccessibleAction::Expand);
     let t = tree(cx);

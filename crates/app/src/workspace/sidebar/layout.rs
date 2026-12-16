@@ -564,7 +564,7 @@ impl Sidebar {
             .id("sidebar-places")
             .flex()
             .flex_col()
-            .gap(theme::s_2());
+            .gap(theme::side_gap());
         // The line between the places and the tabs dragged (now, or before): the places take
         // at most that height, as far as the tabs' three rows leave room.
         let split = (!horizontal).then(|| self.places_split(cx)).flatten();
@@ -636,8 +636,8 @@ impl Sidebar {
             .min_h_0()
             .pl(theme::s_12())
             .pr(theme::s_8())
-            .pb(theme::s_8())
-            .gap(theme::s_2())
+            .pb(theme::density_px(4., 8., 8.))
+            .gap(theme::side_gap())
             // A right click that no row, tab or heading takes (the space below the tabs, between
             // rows): brings hidden sections back and resets them (#323, R-12), and opens the
             // layout editor, which can't be hidden away from here.
@@ -681,7 +681,7 @@ impl Sidebar {
                         )
                         .flex()
                         .flex_col()
-                        .gap(theme::s_2())
+                        .gap(theme::side_gap())
                         // Dropping in the gaps between tabs moves the tab to the end.
                         .on_drop(self.on_window(Workspace::drop_tab_at_end)),
                     rows,
@@ -743,7 +743,7 @@ impl Sidebar {
                     .id("sidebar-places-below")
                     .flex()
                     .flex_col()
-                    .gap(theme::s_2()),
+                    .gap(theme::side_gap()),
                 below_items,
                 &self.places_below_scroll,
                 div()

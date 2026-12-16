@@ -190,7 +190,7 @@ pub(super) fn section_label(
                 .debug_selector(move || format!("{id}-icon"))
                 .path(icon.path())
                 .flex_none()
-                .size(theme::icon())
+                .size(theme::icon_side())
                 .text_color(theme::text_muted()),
         )
         .child(text)

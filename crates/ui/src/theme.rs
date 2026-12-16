@@ -239,7 +239,7 @@ pub fn h_row_side() -> Pixels {
 /// The strip between two sidebar sections, a hairline across its middle: a little more room
 /// between the groups as the density opens up.
 pub fn side_rule_h() -> Pixels {
-    by_room(5., 9., 13.)
+    by_room(3., 7., 11.)
 }
 // Controls: buttons, inputs.
 scaled!(h_ctl, 32.);
@@ -250,9 +250,9 @@ scaled!(h_ctl_xs, 24.);
 // Controls inside popovers: segments, filter buttons, menu rows.
 scaled!(h_ctl_md, 30.);
 // Frame top bar.
-scaled!(h_bar, 48.);
+scaled!(h_bar, 40.);
 // Context bar.
-scaled!(h_ctx, 44.);
+scaled!(h_ctx, 34.);
 // Column header row.
 scaled!(h_header, 30.);
 
@@ -304,16 +304,16 @@ pub const SIDEBAR_COLLAPSE_BELOW: f32 = f32::midpoint(52., SIDEBAR_MIN);
 
 /// How much room the frame leaves around the paper: 0 compact, 1 standard, 2 comfortable. Follows
 /// the density setting.
-static ROOM: AtomicU32 = AtomicU32::new(1);
+static ROOM: AtomicU32 = AtomicU32::new(0);
 
 /// How tightly rows and the frame are packed (Settings › Appearance › Density).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Density {
-    /// Shorter rows, less room around the paper.
-    Compact,
-    /// The default.
+    /// Shorter rows, less room around the paper. The default for a dense, Tablacus-like layout.
     #[default]
+    Compact,
+    /// Medium rows and spacing.
     Standard,
     /// Taller rows, more room around the paper.
     Comfortable,
@@ -341,6 +341,36 @@ fn by_room(compact: f32, standard: f32, comfortable: f32) -> Pixels {
         2 => comfortable,
         _ => standard,
     })
+}
+
+/// A value in logical pixels for the current density: compact, standard or comfortable.
+pub fn density_px(compact: f32, standard: f32, comfortable: f32) -> Pixels {
+    by_room(compact, standard, comfortable)
+}
+
+/// Height of a horizontal tab (compact by default).
+pub fn h_tab() -> Pixels {
+    by_room(22., 28., 34.)
+}
+
+/// Height of one row of the horizontal tab strip.
+pub fn h_tab_strip() -> Pixels {
+    by_room(30., 36., 44.)
+}
+
+/// Minimum height of a settings row.
+pub fn h_settings_row() -> Pixels {
+    by_room(44., 64., 72.)
+}
+
+/// Height of the thin status bar under a file list.
+pub fn h_status_row() -> Pixels {
+    by_room(18., 24., 28.)
+}
+
+/// Gap between sidebar rows.
+pub fn side_gap() -> Pixels {
+    by_room(1., 2., 2.)
 }
 
 /// Space between the paper and the window's right and bottom edges, between the two papers of a
@@ -451,12 +481,12 @@ scaled!(filter_value_max_w, 180.);
 scaled!(filter_menu_w, 208.);
 // The Name column's automatic width, until the user sizes it: what the other columns leave in
 // the pane, but at least `col_name()` and at most `col_name_max()` (see `explorer/layout.rs`).
-scaled!(col_name, 240.);
-scaled!(col_name_max, 480.);
-scaled!(col_modified, 140.);
-scaled!(col_type, 130.);
-scaled!(col_size, 84.);
-scaled!(col_extension, 72.);
+scaled!(col_name, 200.);
+scaled!(col_name_max, 360.);
+scaled!(col_modified, 120.);
+scaled!(col_type, 104.);
+scaled!(col_size, 72.);
+scaled!(col_extension, 56.);
 scaled!(col_attributes, 64.);
 scaled!(col_permissions, 90.);
 scaled!(col_link_target, 240.);
@@ -530,6 +560,10 @@ scaled!(icon_lg, 20.);
 // Icons.
 scaled!(icon, 16.);
 scaled!(icon_sm, 12.);
+/// Sidebar item icons, slightly smaller than the standard icon.
+pub fn icon_side() -> Pixels {
+    by_room(14., 15., 16.)
+}
 
 // --- Radii: outer - padding = inner ---
 

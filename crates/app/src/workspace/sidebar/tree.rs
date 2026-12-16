@@ -433,16 +433,16 @@ impl Sidebar {
                 .child(match icon {
                     TreeIcon::Place(Icon::Drive) => crate::assets::drive_icon(
                         Icon::Drive,
-                        theme::icon(),
+                        theme::icon_side(),
                         theme::text_muted(),
                         path,
                     ),
                     TreeIcon::Place(icon) => {
-                        crate::assets::tinted(icon, theme::icon(), theme::text_muted())
+                        crate::assets::tinted(icon, theme::icon_side(), theme::text_muted())
                     }
-                    TreeIcon::Folder => kind_icon(FileKind::Folder, theme::icon()),
+                    TreeIcon::Folder => kind_icon(FileKind::Folder, theme::icon_side()),
                     TreeIcon::Custom(image) => gpui::img(image)
-                        .size(theme::icon())
+                        .size(theme::icon_side())
                         .flex_none()
                         .object_fit(gpui::ObjectFit::Contain)
                         .into_any_element(),
@@ -623,7 +623,7 @@ impl Sidebar {
             .cursor_pointer()
             .hover(|s| s.bg(theme::wash()))
             .child(div().size(theme::s_20()).flex_none())
-            .child(path_icon(path, theme::icon()))
+            .child(path_icon(path, theme::icon_side()))
             .child(match renaming {
                 Some(input) => crate::place_names::rename_box(input),
                 None => tree_label(label, None).into_any_element(),

@@ -393,6 +393,8 @@ impl Explorer {
             let last = (middle.right() - width).max(middle.left());
             centered.clamp(middle.left(), last) - middle.left()
         });
+        // The search box now lives at the top of the sidebar; the title row keeps its drag area.
+        let _ = (state, width, lead);
         let mut controls: Vec<AnyElement> = Vec::new();
         controls.push(
             div()
@@ -404,12 +406,7 @@ impl Explorer {
                 .h_full()
                 .items_center()
                 .child(measure(&title.middle))
-                .child(match lead {
-                    Some(lead) => Self::title_drag("search-lead", cx).w(lead),
-                    None => Self::title_drag("search-lead", cx).flex_1(),
-                })
-                .child(self.render_search(state, width, window, cx))
-                .child(Self::title_drag("search-trail", cx).flex_1())
+                .child(Self::title_drag("title-drag-space", cx).flex_1().h_full())
                 .into_any_element(),
         );
         controls.extend(
@@ -475,6 +472,32 @@ impl Explorer {
             .key_context("Explorer")
             .map(|d| Self::root_actions(d, cx))
             .flex_none()
+            .child(self.render_filter_box(state, width, false, window, cx))
+            .into_any_element()
+    }
+
+    /// The search box at the top of the sidebar (moved out of the title row).
+    pub(crate) fn render_sidebar_search(
+        &mut self,
+        width: Pixels,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let state = self.search_box_state(window, cx);
+        self.sync_search_placeholder(width, window, cx);
+        div()
+            .id("sidebar-search")
+            .debug_selector(|| "sidebar-search".to_owned())
+            .key_context("Explorer")
+            .map(|d| Self::root_actions(d, cx))
+            .flex_none()
+            .w_full()
+            .px(if width <= theme::h_ctl() + px(1.) {
+                theme::s_2()
+            } else {
+                theme::s_12()
+            })
+            .py(theme::s_4())
             .child(self.render_filter_box(state, width, false, window, cx))
             .into_any_element()
     }
@@ -620,10 +643,10 @@ impl Explorer {
             .flex()
             .flex_none()
             .items_center()
-            .gap(theme::s_4())
+            .gap(theme::density_px(2., 3., 4.))
             .h(theme::h_ctx())
-            .pl(theme::s_8())
-            .pr(theme::s_12())
+            .pl(theme::density_px(6., 8., 8.))
+            .pr(theme::density_px(8., 12., 12.))
             .child(up)
             .child(
                 div()
@@ -679,10 +702,10 @@ impl Explorer {
             .flex()
             .flex_none()
             .items_center()
-            .gap(theme::s_4())
+            .gap(theme::density_px(2., 3., 4.))
             .h(theme::h_ctx())
-            .pl(theme::s_8())
-            .pr(theme::s_12())
+            .pl(theme::density_px(6., 8., 8.))
+            .pr(theme::density_px(8., 12., 12.))
             .child(up)
             // The split pane's minimum, as a folder pane's row has: Home sits in one pane
             // column now, where the full-width minimum would crowd the path box out.

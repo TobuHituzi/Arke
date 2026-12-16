@@ -42,7 +42,7 @@ fn divider_x(view: &Entity<Explorer>, cx: &mut VisualTestContext, col: Col) -> (
     let y = bounds.top() - crate::theme::h_header() / 2.;
     columns.iter().find(|(c, _, _)| *c == col).map_or_else(
         || panic!("{col:?} not in the header: {columns:?}"),
-        |&(_, left, width)| (left + width + crate::theme::s_12() / 2., y),
+        |&(_, left, width)| (left + width + crate::theme::density_px(8., 10., 12.) / 2., y),
     )
 }
 
@@ -289,7 +289,10 @@ fn a_right_edge_divider_sizes_its_own_column(cx: &mut TestAppContext) {
         after[..3],
         "Name, Modified and Type keep their place and width"
     );
-    assert_eq!(saved_width(cx, Col::Size), Some(84 + 40));
+    assert_eq!(
+        saved_width(cx, Col::Size),
+        Some(f32::from(crate::theme::col_size()) as u16 + 40)
+    );
     let row = view.update(cx, |v, _| v.row_width_for_test()).unwrap();
 
     let name_w = after[0].2;
@@ -350,7 +353,7 @@ fn double_clicking_a_divider_fits_the_column(cx: &mut TestAppContext) {
     // name at 14 px and a little air.
     let chars = f32::from(u16::try_from(long.len()).unwrap());
     let want =
-        (crate::theme::icon() + crate::theme::s_12() + px(chars * 14. * 0.6) + px(4.)).ceil();
+        (crate::theme::icon() + crate::theme::density_px(8., 10., 12.) + px(chars * 14. * 0.6) + px(4.)).ceil();
     let name = columns(&view, cx)[0].2;
     assert_eq!(name, want);
     let saved = f32::from(want) as u16;
@@ -382,7 +385,7 @@ fn fitting_all_columns_at_once(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let chars = f32::from(u16::try_from(long.len()).unwrap());
     let want =
-        (crate::theme::icon() + crate::theme::s_12() + px(chars * 14. * 0.6) + px(4.)).ceil();
+        (crate::theme::icon() + crate::theme::density_px(8., 10., 12.) + px(chars * 14. * 0.6) + px(4.)).ceil();
     let all = columns(&view, cx);
     assert_eq!(all[0].2, want, "Name fits its longest name");
     assert_eq!(saved_width(cx, Col::Name), Some(f32::from(want) as u16));
@@ -762,7 +765,7 @@ fn widening_a_column_past_the_pane_scrolls_the_columns(cx: &mut TestAppContext) 
     );
     let first_row = drawn(cx, "row-0");
     assert!(
-        (first_row.right() - size_right(cx) - crate::theme::s_16()).abs() < px(1.),
+        (first_row.right() - size_right(cx) - crate::theme::density_px(8., 12., 16.)).abs() < px(1.),
         "rows end where the header does: {:?} vs {:?}",
         first_row.right(),
         size_right(cx)

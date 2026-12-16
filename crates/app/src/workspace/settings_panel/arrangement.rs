@@ -7,7 +7,7 @@
 use gpui::{AnyElement, ClickEvent, Context, SharedString, Window, div, prelude::*};
 use rust_i18n::t;
 
-use super::rows::{icon_col, set, sub_row, sub_row_with};
+use super::rows::{icon_col, set, sub_row, sub_row_with, switch};
 use super::{Page, SettingsEvent, SettingsPanel};
 use crate::a11y::A11yExt as _;
 use crate::components::Button;
@@ -57,6 +57,31 @@ pub(super) fn layout_row(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEl
             .text_color(theme::text_subtle())
             .child(SharedString::from(t!("layout.tray").into_owned()))
     });
+    let pane_bar_items = [
+        Item::Paste,
+        Item::NewFolder,
+        Item::Peer,
+        Item::Sort,
+        Item::View,
+        Item::Sync,
+        Item::Compare,
+        Item::Preview,
+    ];
+    let pane_bar_heading = div()
+        .pl(indent())
+        .pr(theme::s_16())
+        .pt(theme::density_px(6., 10., 12.))
+        .pb(theme::density_px(2., 4., 4.))
+        .text_size(theme::fs_12())
+        .text_color(theme::text_subtle())
+        .child(SharedString::from(t!("settings.pane_bar_buttons").into_owned()));
+    let pane_bar_toggles = pane_bar_items.into_iter().map(|item| {
+        let on = !layout::is_hidden(item, p.s);
+        let control = switch(item.key(), on, move |st| {
+            layout::set_hidden(st, item, !on);
+        });
+        sub_row(item.name(), control)
+    });
     let shown = hidden.into_iter().enumerate().map(|(ix, item)| {
         let show = Button::new(
             ("settings-layout-show", ix),
@@ -78,6 +103,8 @@ pub(super) fn layout_row(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEl
         .children(undo)
         .children(heading)
         .children(shown)
+        .child(pane_bar_heading)
+        .children(pane_bar_toggles)
         .into_any_element()
 }
 

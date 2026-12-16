@@ -476,7 +476,7 @@ impl Sidebar {
         // Sidebar tabs follow the density like the other sidebar rows (#438); the top strip's
         // tabs fill its bar and keep their height.
         let row_h = if horizontal {
-            theme::h_row()
+            theme::h_tab()
         } else {
             theme::h_row_side()
         };
@@ -495,16 +495,22 @@ impl Sidebar {
             } else {
                 row_h
             })
-            .when(tab.pinned, |d| d.text_size(theme::fs_13()))
+            .text_size(theme::fs_13())
             .flex()
             .flex_none()
             .items_center()
             .gap(theme::s_4())
-            .pl(if split { theme::s_4() } else { theme::s_8() })
-            .pr(if close_shown {
-                theme::s_6() + super::super::tabstrip::close_room()
+            .pl(if split {
+                theme::s_4()
+            } else if horizontal {
+                theme::density_px(6., 8., 8.)
             } else {
-                theme::s_6()
+                theme::s_8()
+            })
+            .pr(if close_shown {
+                theme::density_px(4., 6., 6.) + super::super::tabstrip::close_room()
+            } else {
+                theme::density_px(4., 6., 6.)
             })
             .rounded(theme::r_8())
             .cursor_pointer()

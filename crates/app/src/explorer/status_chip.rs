@@ -152,10 +152,10 @@ impl Explorer {
                 })
                 .a11y_lazy(gpui::Role::Status, move || spoken.unwrap_or_default())
                 .flex_none()
-                .h(theme::s_24())
+                .h(theme::h_status_row())
                 .flex()
                 .items_center()
-                .gap(theme::s_16())
+                .gap(theme::density_px(8., 12., 16.))
                 // Where the Name column starts (the list's inset and the row's padding).
                 .pl(theme::list_inset() + super::layout::row_pad_l())
                 .pr(theme::s_16())

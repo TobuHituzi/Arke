@@ -22,11 +22,13 @@ use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::theme;
 
-/// The narrowest an unpinned tab on top gets (logical pixels at 100%) before the strip scrolls
-/// instead. It leaves 122 px of title on an inactive tab and 98 px on the active or hovered one
-/// (its close button takes the rest): about 7 and 6 CJK characters at the 14 px UI size, about 16
-/// and 12 Latin ones, so tabs on similar folders still read apart.
-pub(super) const TAB_MIN_W: f32 = 160.;
+/// The narrowest an unpinned tab shrinks to (logical pixels at 100%) before tabs wrap onto a
+/// second row. Small enough for a compact multi-row strip, while keeping an icon and a few
+/// characters of the title readable.
+pub(super) const TAB_MIN_W: f32 = 80.;
+
+/// The natural width of an unpinned tab before the strip shrinks them.
+pub(super) const TAB_NATURAL_W: f32 = 200.;
 
 /// The narrowest a tab in the title bar gets (logical pixels at 100%) before the "All tabs"
 /// button shows (U-2-4): its icon and, on the active one, its close button.
@@ -135,7 +137,73 @@ pub(super) fn measure_width(cell: &Rc<std::cell::Cell<Pixels>>) -> AnyElement {
 /// The room the close button takes at the end of a tab when it shows: the button and the gap
 /// before it.
 pub(super) fn close_room() -> Pixels {
-    theme::s_20() + theme::s_4()
+    theme::s_20() + theme::s_2()
+}
+
+/// Lays out tab widths in the strip of `available` width. Tabs shrink from their natural width
+/// down to their minimum on one row first; when even their minimum widths don't fit, they wrap
+/// into rows, filling each row greedily with tabs at their minimum widths and then widening them
+/// back toward natural widths within the row. Returns one vector of widths per row.
+pub(super) fn layout_tabs(
+    available: Pixels,
+    tabs: &[(Pixels, Pixels)],
+    gap: Pixels,
+) -> Vec<Vec<Pixels>> {
+    if tabs.is_empty() {
+        return Vec::new();
+    }
+    let fit_row = |row: &[(Pixels, Pixels)]| -> Vec<Pixels> {
+        let natural = row.iter().map(|(n, _)| *n).sum::<Pixels>();
+        let minimum = row.iter().map(|(_, m)| *m).sum::<Pixels>();
+        let gaps = gap * (row.len().saturating_sub(1) as f32);
+        if natural + gaps <= available + px(0.01) {
+            return row.iter().map(|(n, _)| *n).collect();
+        }
+        if minimum + gaps >= available {
+            return row.iter().map(|(_, m)| *m).collect();
+        }
+        let deficit = natural + gaps - available;
+        let slack = natural - minimum;
+        let keep = if slack > Pixels::ZERO {
+            ((slack - deficit) / slack).clamp(0., 1.)
+        } else {
+            0.
+        };
+        row.iter()
+            .map(|(n, m)| *m + (*n - *m) * keep)
+            .collect()
+    };
+    let natural = tabs.iter().map(|(n, _)| *n).sum::<Pixels>();
+    let minimum = tabs.iter().map(|(_, m)| *m).sum::<Pixels>();
+    let gaps = gap * (tabs.len().saturating_sub(1) as f32);
+    if natural + gaps <= available + px(0.01) || minimum + gaps <= available + px(0.01) {
+        return vec![fit_row(tabs)];
+    }
+    let mut rows = Vec::new();
+    let mut start = 0;
+    while start < tabs.len() {
+        let mut end = start;
+        let mut used = Pixels::ZERO;
+        while end < tabs.len() {
+            let need = tabs[end].1
+                + if end == start {
+                    Pixels::ZERO
+                } else {
+                    gap
+                };
+            if end > start && used + need > available + px(0.01) {
+                break;
+            }
+            used += need;
+            end += 1;
+        }
+        if end == start {
+            end = start + 1;
+        }
+        rows.push(fit_row(&tabs[start..end]));
+        start = end;
+    }
+    rows
 }
 
 /// The strip's own state, apart from the sidebar's: tabs on top don't draw the sidebar's tab list.
@@ -155,6 +223,8 @@ pub(super) struct Strip {
     /// leaves the strip (#488), as in Chrome: the next tab's close button comes under the
     /// pointer, so several can be closed in a row.
     pub(super) hold: std::cell::Cell<Option<Pixels>>,
+    /// Width of the strip's tab area as last laid out (for wrapping tabs onto rows).
+    pub(super) tabs_w: Rc<std::cell::Cell<Pixels>>,
 }
 
 /// Whether the tabs overflow the strip and which ways it can scroll, as last laid out.
@@ -313,9 +383,22 @@ impl Workspace {
         let scroll = self.strip[side].scroll.clone();
         let hovered = Rc::clone(&self.strip[side].hovered);
         let drawn_hover = hovered.get();
+        let ids: Vec<u64> = self.panes[side].tabs.iter().map(|t| t.id).collect();
+        let layout = Rc::clone(&self.tab_layout);
         canvas(
             move |_, window, cx| {
-                let hover = hovered_tab(&scroll, window, cx);
+                let hover = if cx.has_active_drag() || window.last_input_was_keyboard() {
+                    None
+                } else {
+                    let at = window.mouse_position();
+                    let slots = layout.borrow();
+                    ids.iter().position(|id| {
+                        slots
+                            .slots
+                            .get(id)
+                            .is_some_and(|bounds| bounds.contains(&at))
+                    })
+                };
                 if StripEdges::of(&scroll) != drawn || hover != drawn_hover {
                     hovered.set(hover);
                     window.refresh();
@@ -337,7 +420,7 @@ impl Workspace {
         self.strip[side]
             .hold
             .get()
-            .unwrap_or_else(|| theme::scaled_px(200.))
+            .unwrap_or_else(|| theme::scaled_px(TAB_NATURAL_W))
     }
 
     /// The tab `ix` on top is about to be closed with the mouse: the tabs left keep its width.
@@ -346,13 +429,36 @@ impl Workspace {
         if self.strip[side].hold.get().is_some() {
             return;
         }
-        let width = self
-            .strip[side]
-            .scroll
-            .bounds_for_item(ix)
-            .map(|b| b.size.width)
+        let width = self.panes[side]
+            .tabs
+            .get(ix)
+            .and_then(|tab| {
+                self.tab_layout
+                    .borrow()
+                    .slots
+                    .get(&tab.id)
+                    .map(|b| b.size.width)
+            })
             .filter(|w| *w > Pixels::ZERO);
         self.strip[side].hold.set(width);
+    }
+
+    /// Records the tab area's width when it changes, asking for one more frame to settle the rows.
+    pub(super) fn measure_tabs_width(cell: &Rc<std::cell::Cell<Pixels>>) -> AnyElement {
+        let cell = Rc::clone(cell);
+        canvas(
+            move |b, window, _| {
+                if cell.replace(b.size.width) != b.size.width {
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .into_any_element()
     }
 
     /// The tabs take their normal widths again. Whether they were held.
@@ -541,5 +647,40 @@ mod tests {
             .map(|(l, r)| (l + px(200.), r + px(200.)))
             .collect();
         assert_eq!(step_to(view, &items, px(0.), px(650.), true), px(-50.));
+    }
+
+    #[test]
+    fn tabs_shrink_before_wrapping_and_wrap_at_the_minimum() {
+        let gap = px(4.);
+        let tab = (px(200.), px(80.));
+        // One row at natural width.
+        assert_eq!(layout_tabs(px(820.), &[tab, tab, tab, tab], gap), vec![vec![px(200.); 4]]);
+        // Shrinks evenly to fit one row, down to the minimum.
+        let shrunk = layout_tabs(px(500.), &[tab, tab, tab], gap);
+        assert_eq!(shrunk.len(), 1);
+        for w in &shrunk[0] {
+            assert!(*w < px(200.) && *w >= px(80.), "{w:?}");
+        }
+        // Below the minimum total width, wraps into multiple rows.
+        let wrapped = layout_tabs(px(420.), &[tab; 8], gap);
+        assert!(wrapped.len() >= 2, "{wrapped:?}");
+        for row in &wrapped {
+            assert!(!row.is_empty());
+            let total = row.iter().copied().sum::<Pixels>()
+                + gap * (row.len().saturating_sub(1) as f32);
+            assert!(total <= px(420.5), "{row:?} fits");
+            for w in row {
+                assert!(*w >= px(80.) && *w <= px(200.));
+            }
+        }
+        assert_eq!(wrapped.iter().map(Vec::len).sum::<usize>(), 8);
+        // Fixed-width pinned tabs never shrink; other tabs shrink around them.
+        let pinned = (px(132.), px(132.));
+        let mixed = layout_tabs(px(400.), &[pinned, tab, tab], gap);
+        assert_eq!(mixed.len(), 1);
+        assert_eq!(mixed[0][0], px(132.));
+        assert!(mixed[0][1] < px(200.));
+        // Empty strip.
+        assert!(layout_tabs(px(400.), &[], gap).is_empty());
     }
 }

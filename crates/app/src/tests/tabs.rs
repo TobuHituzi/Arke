@@ -4301,26 +4301,30 @@ fn the_active_tab_highlight_travels_to_the_new_tab(cx: &mut TestAppContext) {
     );
 }
 
-/// The sidebar's Home row lines up with the tab strip beside it (#574): both are the window's
-/// first row under the title row they share.
+/// The sidebar search box now leads the sidebar, above Home and the places; the tab strip
+/// remains the first row beside it.
 #[gpui::test]
-fn the_home_row_lines_up_with_the_row_beside_it(cx: &mut TestAppContext) {
+fn the_home_row_sits_under_the_sidebar_search_box(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\a", 1);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
     settle(cx);
-    let middle = |cx: &mut VisualTestContext, selector: &'static str| {
+    let bounds = |cx: &mut VisualTestContext, selector: &'static str| {
         cx.debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} drawn"))
-            .center()
-            .y
     };
-    let (home, tab) = (middle(cx, "open-home"), middle(cx, "tab-0"));
+    let search = bounds(cx, "sidebar-search");
+    let home = bounds(cx, "open-home");
+    let tab = bounds(cx, "tab-0");
     assert!(
-        (home - tab).abs() < gpui::px(0.5),
-        "tabs on top: Home at {home:?}, the tab at {tab:?}"
+        home.top() >= search.bottom() - gpui::px(0.5),
+        "Home sits below the sidebar search: {home:?} {search:?}"
+    );
+    assert!(
+        tab.top() < home.bottom(),
+        "the tab strip is still at the top beside the sidebar: {tab:?} {home:?}"
     );
 }
 

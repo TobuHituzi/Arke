@@ -1477,7 +1477,7 @@ impl SettingsPanel {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(theme::s_8())
+                    .gap(theme::density_px(4., 8., 8.))
                     .children(note)
                     .children(cards)
                     .children(row_menu)
@@ -1520,16 +1520,16 @@ impl Render for SettingsPanel {
         // Padding and the category list's form for the column (see `set_available_width`).
         let avail = self.column_w(window);
         let pad = if avail < crate::theme::scaled_px(560.) {
-            theme::s_16()
+            theme::density_px(10., 16., 16.)
         } else {
-            theme::s_32()
+            theme::density_px(18., 28., 32.)
         };
         let (top_bar, search_row) = if tabs_in_title {
             let row = div()
                 .flex_none()
                 .w_full()
                 .px(pad)
-                .pt(theme::s_16())
+                .pt(theme::density_px(8., 12., 16.))
                 .flex()
                 .justify_center()
                 .child(
@@ -1580,8 +1580,8 @@ impl Render for SettingsPanel {
                 div()
                     .w_full()
                     .px(pad)
-                    .pt(theme::s_24())
-                    .pb(theme::s_32())
+                    .pt(theme::density_px(10., 18., 24.))
+                    .pb(theme::density_px(16., 24., 32.))
                     .flex()
                     .justify_center()
                     .child(
@@ -1590,7 +1590,7 @@ impl Render for SettingsPanel {
                             .max_w(page_max_w())
                             .flex()
                             .flex_col()
-                            .gap(theme::s_4())
+                            .gap(theme::density_px(2., 4., 4.))
                             .children(content),
                     ),
             );

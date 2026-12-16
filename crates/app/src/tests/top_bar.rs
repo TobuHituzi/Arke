@@ -170,16 +170,21 @@ const LONG_QUERY: &str = "quarterly budget review summary for the acme corporati
      with every attachment, draft and note from this year, and then some more words";
 
 #[gpui::test]
-fn the_search_box_sits_centered_in_the_title_row(cx: &mut TestAppContext) {
+fn the_search_box_sits_at_the_top_of_the_sidebar(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open_deep(cx, 1600.);
     let title = bounds(cx, "title-row");
+    let sidebar = bounds(cx, "sidebar-column");
     let search = bounds(cx, "filter-box");
     assert!(
-        near(search.center().x, title.center().x, 2.),
-        "{search:?} centered in {title:?}"
+        search.left() >= sidebar.left() && search.right() <= sidebar.right() + px(0.5),
+        "{search:?} inside the sidebar {sidebar:?}"
     );
-    let share = search.size.width / title.size.width;
-    assert!((0.4..=0.5).contains(&share), "rests at {share} of the row");
+    let home = bounds(cx, "open-home");
+    assert!(
+        search.bottom() <= home.top() + px(0.5),
+        "the search box stays above Home/navigation: {search:?} {home:?}"
+    );
+    assert!(search.size.width >= px(200.), "{search:?}");
     // The pane's own row, below: Up, the path bar, then the view buttons.
     let row = bounds(cx, "pane-row");
     let path = bounds(cx, "path-bar");
@@ -192,7 +197,7 @@ fn the_search_box_sits_centered_in_the_title_row(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn long_text_grows_the_search_box_but_never_over_the_buttons(cx: &mut TestAppContext) {
+fn long_text_stays_inside_the_sidebar_search_box(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_deep(cx, 1000.);
     let rest = bounds(cx, "filter-box");
     cx.dispatch_action(FocusFilter);
@@ -200,13 +205,11 @@ fn long_text_grows_the_search_box_but_never_over_the_buttons(cx: &mut TestAppCon
     settle(cx);
     assert!(view.update(cx, |v, _| v.query.len()) > 200);
     let search = bounds(cx, "filter-box");
-    let title = bounds(cx, "title-row");
-    let caption = bounds(cx, "caption-lead");
-    assert!(search.size.width > rest.size.width + px(100.), "{search:?}");
-    assert!(search.left() >= title.left());
+    let sidebar = bounds(cx, "sidebar-column");
+    assert_eq!(search.origin, rest.origin, "the sidebar box stays put");
     assert!(
-        search.right() <= caption.left() + px(0.5),
-        "{search:?} {caption:?}"
+        search.left() >= sidebar.left() && search.right() <= sidebar.right() + px(0.5),
+        "{search:?} {sidebar:?}"
     );
     // Not in use: back to its resting width.
     view.update_in(cx, Explorer::cancel_path_edit);
@@ -375,9 +378,11 @@ fn conditions_are_tokens_in_the_search_box(cx: &mut TestAppContext) {
     });
     settle(cx);
     assert_eq!(query(cx), "type:image");
-    assert_eq!(terms(cx), [t!("filter.type_image").into_owned()]);
+    assert_eq!(terms(cx), [tn!("filter.conditions", 1).into_owned()]);
     assert_eq!(typed(cx), "", "the term is a token, not text");
-    assert!(cx.debug_bounds("filter-token-0").is_some());
+    // The sidebar box is narrow: conditions collapse into one counting token.
+    assert!(cx.debug_bounds("filter-token-count").is_some());
+    assert!(cx.debug_bounds("filter-token-0").is_none());
     assert!(
         cx.debug_bounds("filter-chip").is_none(),
         "nothing in the pane row"
@@ -393,12 +398,13 @@ fn conditions_are_tokens_in_the_search_box(cx: &mut TestAppContext) {
 
     // Typed by hand: a token once a space ends it; the text goes on after it.
     cx.simulate_input("ext:txt ");
-    assert_eq!(terms(cx), ["ext:txt"]);
+    assert_eq!(terms(cx), [tn!("filter.conditions", 1).into_owned()]);
     assert_eq!(typed(cx), "");
     cx.simulate_input("me");
     assert_eq!(query(cx), "ext:txt me");
     settle(cx);
-    let remove = bounds(cx, "filter-token-remove-0").center();
+    // The counting token's × removes the conditions, leaving the typed text.
+    let remove = bounds(cx, "filter-token-count-remove").center();
     press(cx, remove);
     assert!(terms(cx).is_empty());
     assert_eq!(query(cx), "me");
@@ -418,7 +424,7 @@ fn conditions_are_tokens_in_the_search_box(cx: &mut TestAppContext) {
 #[gpui::test]
 fn conditions_collapse_to_a_count_in_a_narrow_box(cx: &mut TestAppContext) {
     use arke_core::index_query::Facet;
-    for (width, counted) in [(1600., false), (700., true)] {
+    for width in [1600., 700.] {
         let (_ws, view, cx) = open_deep(cx, width);
         cx.dispatch_action(FocusFilter);
         view.update_in(cx, |v, window, cx| {
@@ -427,26 +433,24 @@ fn conditions_collapse_to_a_count_in_a_narrow_box(cx: &mut TestAppContext) {
             v.set_facet(Facet::Date, Some("dm:thisweek"), window, cx);
         });
         settle(cx);
-        assert_eq!(
+        // The sidebar search box is narrow at every window width: conditions count as one.
+        assert!(
             cx.debug_bounds("filter-token-count").is_some(),
-            counted,
             "{width}: counted"
         );
-        assert_eq!(
-            cx.debug_bounds("filter-token-2").is_some(),
-            !counted,
-            "{width}: each token"
+        assert!(
+            cx.debug_bounds("filter-token-2").is_none(),
+            "{width}: not each token"
         );
         let search = bounds(cx, "filter-box");
+        let sidebar = bounds(cx, "sidebar-column");
         assert!(
-            search.right() <= bounds(cx, "title-row").right(),
-            "{width}: the box stays in the title row"
+            search.right() <= sidebar.right() + px(0.5),
+            "{width}: the box stays in the sidebar"
         );
-        if counted {
-            let remove = bounds(cx, "filter-token-count-remove").center();
-            press(cx, remove);
-            assert!(view.update(cx, |v, _| v.query.is_empty()));
-        }
+        let remove = bounds(cx, "filter-token-count-remove").center();
+        press(cx, remove);
+        assert!(view.update(cx, |v, _| v.query.is_empty()));
     }
 }
 
@@ -574,11 +578,11 @@ fn a_click_in_the_shared_preview_leaves_the_search_box(cx: &mut TestAppContext) 
 #[gpui::test]
 fn a_narrow_window_keeps_everything_in_reach(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open_deep(cx, 800.);
-    let title = bounds(cx, "title-row");
+    let sidebar = bounds(cx, "sidebar-column");
     let search = bounds(cx, "filter-box");
     let caption = bounds(cx, "caption-lead");
-    assert!(search.size.width >= px(200.), "{search:?}");
-    assert!(search.left() >= title.left() && search.right() <= caption.left() + px(0.5));
+    assert!(search.size.width >= px(150.), "{search:?}");
+    assert!(search.left() >= sidebar.left() && search.right() <= sidebar.right() + px(0.5));
     assert!(caption.right() + theme::h_ctl() * 3. <= px(800.));
     assert!(bounds(cx, "path-bar").size.width >= px(60.));
 }

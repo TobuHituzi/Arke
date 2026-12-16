@@ -59,7 +59,6 @@ pub(super) use layout::{SectionRuns, TABS_GIVE_WAY, scrolling};
 pub(super) use menu::{MenuFor, SidebarMenu, file_menu};
 pub(super) use sections::{section_hidden, section_menu};
 pub(super) use submenu::{SubMenu, WholeMenu};
-pub(super) use tabs::tab_layout_button;
 pub(super) use tiles::TILE_LIFT;
 pub(super) use tree::place_default_name;
 
@@ -1011,6 +1010,27 @@ impl Sidebar {
     /// The full sidebar in its column. Just expanded, it slides out from behind where the column of
     /// icons was (its right edge starting at the column's) while it fades in; it is in place and
     /// takes clicks from the first frame.
+    pub(super) fn render_sidebar_search(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let view = self.props.view.clone()?;
+        let width = (theme::sidebar_full_width() - (theme::s_12() + theme::s_8() + theme::s_8()))
+            .max(theme::h_ctl());
+        Some(view.update(cx, |e, cx| e.render_sidebar_search(width, window, cx)))
+    }
+
+    /// The search box in the collapsed rail's column: only its magnifier, but still focuses the
+    /// active pane's search box with Ctrl+F.
+    pub(super) fn render_rail_search(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let view = self.props.view.clone()?;
+        // One pixel over the collapse threshold keeps the text input in the tree, so Ctrl+F
+        // and F6 can focus it in the rail.
+        let width = theme::h_ctl() + gpui::px(1.);
+        Some(view.update(cx, |e, cx| e.render_sidebar_search(width, window, cx)))
+    }
+
     fn render_full_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let body = div()
             .flex_1()
@@ -1019,6 +1039,7 @@ impl Sidebar {
             .flex()
             .flex_col()
             .children(self.render_brand_row(cx))
+            .children(self.render_sidebar_search(window, cx))
             // Above the places while it is the first section (R-10); among them otherwise.
             .children(
                 Self::home_sticky(cx)
@@ -1061,7 +1082,7 @@ impl Render for Sidebar {
             .relative()
             .flex()
             .flex_col()
-            .when(collapsed, |d| d.child(self.render_rail(cx)))
+            .when(collapsed, |d| d.child(self.render_rail(window, cx)))
             .children(self.render_peek(cx))
             .when(!collapsed, |d| {
                 d.child(self.render_full_sidebar(window, cx))

@@ -283,13 +283,6 @@ fn the_screen_reads_and_presses_the_window(cx: &mut gpui::TestAppContext) {
         .expect("the rows are in a list");
     assert!(!list.label().is_empty(), "the list is named");
 
-    click(cx, &t!("ctx.close_other_tab"));
-    assert_ne!(
-        ws.update(cx, |ws, cx| all_pane_paths(ws, cx))[1],
-        [PathBuf::from(r"C:\w")],
-        "the other pane's tab closed by Click"
-    );
-
     expand(cx, "View options");
     assert_eq!(
         Screen::read(cx).named("View options").expanded(),

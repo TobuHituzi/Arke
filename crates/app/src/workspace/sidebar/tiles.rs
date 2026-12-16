@@ -56,17 +56,17 @@ fn tile_snap(
 /// How much bigger a dragged tile is drawn under the pointer than in its slot: lifted off the grid.
 pub(in crate::workspace) const TILE_LIFT: f32 = 1.1;
 
-/// A favorite tile's height: the large ones (three a row) are taller.
+/// A favorite tile's height: the large ones are taller.
 pub(super) fn tile_height(large: bool) -> Pixels {
-    theme::scaled_px(if large { 56. } else { 48. })
+    theme::scaled_px(if large { 48. } else { 40. })
 }
 
 /// A favorite tile's icon size: the large ones have the larger icon.
 pub(super) fn tile_icon_size(large: bool) -> Pixels {
     if large {
-        theme::s_20()
-    } else {
         theme::scaled_px(18.)
+    } else {
+        theme::scaled_px(16.)
     }
 }
 
@@ -601,17 +601,9 @@ const TILE_NAME_MIN: f32 = 56.;
 /// "Move to the list". A name too long for its tile is cut off, and the tile's tooltip shows the
 /// whole path. (Up to 0.8 such a favorite was drawn as a row instead, #174, which looked like the
 /// list but wasn't.)
-fn split_tiles(list: Pixels, count: usize) -> TileLayout {
-    let min = theme::scaled_px(TILE_NAME_MIN);
-    let per_row = match [4, 3]
-        .into_iter()
-        .find(|&n| tile_text_width(list, n) >= min)
-    {
-        Some(4) if last_row_fill(count, 3) > last_row_fill(count, 4) => 3,
-        Some(n) => n,
-        None => 2,
-    };
-    TileLayout { per_row }
+fn split_tiles(_list: Pixels, _count: usize) -> TileLayout {
+    // Two columns: wide, readable favorite tiles with smaller icons, as in the compact sidebar.
+    TileLayout { per_row: 2 }
 }
 
 /// How full the last of the rows `count` tiles take `per_row` a row is, in twelfths (exact for
@@ -674,19 +666,12 @@ mod tests {
     #[test]
     fn the_width_decides_how_many_tiles_a_row() {
         let per_row = |list: f32, count: usize| split_tiles(px(list), count).per_row();
-        // The default sidebar (a places list about 232 wide): three, not four cut to "Des…".
-        assert_eq!(per_row(232., 8), 3);
-        assert_eq!(per_row(232., 12), 3);
-        // Wide enough for four: whichever fills the last row more, four on a tie.
-        assert_eq!(per_row(284., 8), 4);
-        assert_eq!(per_row(284., 6), 3);
-        assert_eq!(per_row(364., 6), 3);
-        assert_eq!(per_row(364., 7), 4);
-        assert_eq!(per_row(364., 9), 3);
-        assert_eq!(per_row(364., 12), 4);
-        // Dragged narrow: two.
+        // Favorites are laid out as a two-column grid at every sidebar width.
+        assert_eq!(per_row(232., 8), 2);
+        assert_eq!(per_row(232., 12), 2);
+        assert_eq!(per_row(284., 8), 2);
+        assert_eq!(per_row(364., 8), 2);
         assert_eq!(per_row(170., 8), 2);
         assert!(split_tiles(px(284.), 6).large());
-        assert!(!split_tiles(px(284.), 8).large());
     }
 }

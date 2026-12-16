@@ -49,7 +49,7 @@ pub(super) enum AreaPart {
 /// Where each tab and the tab area were drawn in the last frame, in window coordinates.
 #[derive(Default)]
 pub(super) struct TabLayoutCache {
-    slots: HashMap<u64, Bounds<Pixels>>,
+    pub(super) slots: HashMap<u64, Bounds<Pixels>>,
     area: HashMap<AreaPart, Bounds<Pixels>>,
     /// [`Self::list_room`] of the last frame that drew the vertical list, kept past [`Self::clear`]:
     /// the sidebar decides on it while the frame being drawn hasn't recorded anything yet.
@@ -117,16 +117,44 @@ pub(super) fn area_recorder(cache: &Rc<RefCell<TabLayoutCache>>, part: AreaPart)
 /// Where a tab dropped at `at` goes among tabs drawn at `slots` (in tab order): before the first
 /// one whose middle is past the cursor.
 pub(super) fn insert_index(slots: &[Bounds<Pixels>], at: Point<Pixels>, horizontal: bool) -> usize {
-    slots
+    if !horizontal {
+        return slots.iter().filter(|b| at.y > b.center().y).count();
+    }
+    // Multi-row horizontal strips: pick the row nearest the pointer's y, then count tabs before
+    // the pointer along that row, plus every tab in the rows above it.
+    if slots.is_empty() {
+        return 0;
+    }
+    let rows: Vec<Pixels> = slots
         .iter()
-        .filter(|b| {
-            if horizontal {
-                at.x > b.center().x
-            } else {
-                at.y > b.center().y
+        .map(|b| b.top())
+        .fold(Vec::new(), |mut tops, top| {
+            if !tops.iter().any(|t| (*t - top).abs() < px(1.)) {
+                tops.push(top);
             }
+            tops
+        });
+    let row = rows
+        .iter()
+        .copied()
+        .min_by(|a, b| {
+            let da = (at.y - (*a + px(15.))).abs();
+            let db = (at.y - (*b + px(15.))).abs();
+            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
         })
-        .count()
+        .unwrap_or(px(0.));
+    let mut before = 0usize;
+    let mut in_row = 0usize;
+    for slot in slots {
+        if (slot.top() - row).abs() < px(1.) {
+            if at.x > slot.center().x {
+                in_row += 1;
+            }
+        } else if slot.top() < row {
+            before += 1;
+        }
+    }
+    before + in_row
 }
 
 /// Where a window torn off at `screen` (the cursor) goes: `grab` is where its first tab will be
@@ -327,6 +355,16 @@ mod tests {
         let strip = [slot(0., 0., 100., 30.), slot(104., 0., 100., 30.)];
         assert_eq!(insert_index(&strip, point(px(120.), px(10.)), true), 1);
         assert_eq!(insert_index(&strip, point(px(170.), px(10.)), true), 2);
+        // Wrapped rows: a later row counts the rows above it.
+        let rows = [
+            slot(0., 0., 100., 24.),
+            slot(104., 0., 100., 24.),
+            slot(0., 28., 100., 24.),
+            slot(104., 28., 100., 24.),
+        ];
+        assert_eq!(insert_index(&rows, point(px(20.), px(36.)), true), 2);
+        assert_eq!(insert_index(&rows, point(px(130.), px(36.)), true), 3);
+        assert_eq!(insert_index(&rows, point(px(250.), px(36.)), true), 4);
     }
 
     #[test]

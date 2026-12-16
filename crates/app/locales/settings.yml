@@ -1529,17 +1529,17 @@ settings.ui_scale:
   ko: "인터페이스 배율"
   th: "ขนาดอินเทอร์เฟซ"
 settings.list_density:
-  en: List density
-  zh-TW: 清單密度
-  zh-CN: 列表密度
-  de: Listendichte
-  es: Densidad de la lista
-  pt-BR: Densidade da lista
-  ja: 一覧の密度
-  ru: "Плотность списка"
-  fr: "Densité de la liste"
-  ko: "목록 밀도"
-  th: "ความหนาแน่นของรายการ"
+  en: Display density
+  zh-TW: 顯示密度
+  zh-CN: 显示密度
+  de: Anzeigedichte
+  es: Densidad de visualización
+  pt-BR: Densidade de exibição
+  ja: 表示密度
+  ru: "Плотность отображения"
+  fr: "Densité d'affichage"
+  ko: "표시 밀도"
+  th: "ความหนาแน่นของการแสดงผล"
 settings.layout:
   en: "Layout"
   zh-TW: "版面"
@@ -1552,6 +1552,18 @@ settings.layout:
   fr: "Disposition"
   ko: "레이아웃"
   th: "เลย์เอาต์"
+settings.pane_bar_buttons:
+  en: Buttons in the pane bar
+  zh-TW: 窗格列上的按鈕
+  zh-CN: 窗格栏上的按钮
+  de: Schaltflächen in der Bereichsleiste
+  es: Botones de la barra del panel
+  pt-BR: Botões da barra do painel
+  ja: ペイン バーのボタン
+  ru: "Кнопки панели области"
+  fr: "Boutons de la barre du volet"
+  ko: "창 막대의 버튼"
+  th: "ปุ่มบนแถบหน้าต่าง"
 settings.layout_reset:
   en: "Reset layout"
   zh-TW: "重設版面"

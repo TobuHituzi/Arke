@@ -290,7 +290,7 @@ impl Sidebar {
                 .zip(&files)
                 .filter(|&(_, &file)| !file)
                 .map(|(path, _)| path.as_path());
-            let mut found = self.favorite_icons(folders, theme::icon(), cx).into_iter();
+            let mut found = self.favorite_icons(folders, theme::icon_side(), cx).into_iter();
             files
                 .iter()
                 .map(|&file| if file { None } else { found.next().flatten() })
@@ -531,7 +531,7 @@ impl Sidebar {
                 svg()
                     .debug_selector(|| "recycle-icon".to_owned())
                     .path(Icon::Trash.path())
-                    .size(theme::icon())
+                    .size(theme::icon_side())
                     .flex_none()
                     .text_color(theme::text_muted()),
             )

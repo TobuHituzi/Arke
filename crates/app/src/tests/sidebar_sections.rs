@@ -817,7 +817,7 @@ fn section_headings_have_an_icon_and_follow_the_density(cx: &mut TestAppContext)
             let heading = bounds(cx, id);
             assert_eq!(heading.size.height, row, "{density:?}: {id} is a row tall");
             let icon = bounds(cx, &format!("{id}-icon"));
-            assert_eq!(icon.size.height, crate::theme::icon(), "{density:?}: {id}");
+            assert_eq!(icon.size.height, crate::theme::icon_side(), "{density:?}: {id}");
             assert!(
                 (icon.center().y - heading.center().y).abs() < px(1.),
                 "{density:?}: {id}'s icon is centered: {icon:?} in {heading:?}"

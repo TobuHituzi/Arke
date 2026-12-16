@@ -24,7 +24,7 @@ use crate::theme;
 /// Minimum row height on every settings page (one or two lines of text), matching Windows 11
 /// Settings.
 pub(in crate::workspace) fn card_min_h() -> gpui::Pixels {
-    crate::theme::scaled_px(64.)
+    crate::theme::h_settings_row()
 }
 /// Width of the icon column at the start of each row, so titles line up whatever the icon.
 pub(in crate::workspace) fn icon_col() -> gpui::Pixels {
@@ -131,12 +131,12 @@ pub(super) fn sub_row_with(
     let lit = search::note(&title, spoken.as_deref());
     let reset = reset::take_reset(false);
     let row = div()
-        .pl(theme::s_16() + icon_col() + theme::s_16())
-        .pr(theme::s_16())
-        .pb(theme::s_12())
+        .pl(theme::density_px(12., 16., 16.) + icon_col() + theme::density_px(12., 16., 16.))
+        .pr(theme::density_px(12., 16., 16.))
+        .pb(theme::density_px(6., 10., 12.))
         .flex()
         .items_center()
-        .gap(theme::s_16())
+        .gap(theme::density_px(10., 16., 16.))
         .when(a11y, |d| {
             d.child(crate::a11y::described_scope(title.clone(), spoken))
         })
@@ -185,8 +185,8 @@ pub(in crate::workspace) fn group_with(
         .and_then(|t| search::note(t, note.as_deref()));
     let heading = (title.is_some() || note.is_some()).then(|| {
         let heading = div()
-            .pt(theme::s_16())
-            .pb(theme::s_8())
+            .pt(theme::density_px(8., 12., 16.))
+            .pb(theme::density_px(4., 6., 8.))
             .px(theme::s_4())
             .flex()
             .flex_col()
@@ -264,11 +264,11 @@ pub(super) fn row_with(
     let reset = reset::take_reset(false);
     let row = div()
         .min_h(card_min_h())
-        .px(theme::s_16())
-        .py(theme::s_12())
+        .px(theme::density_px(12., 16., 16.))
+        .py(theme::density_px(5., 10., 12.))
         .flex()
         .items_center()
-        .gap(theme::s_16())
+        .gap(theme::density_px(10., 16., 16.))
         .when(a11y, |d| {
             d.child(crate::a11y::described_scope(title.clone(), spoken))
         })
@@ -301,9 +301,9 @@ pub(super) fn row_over(
         .child(card(icon, title, desc, chosen))
         .child(
             div()
-                .pl(theme::s_16() + icon_col() + theme::s_16())
-                .pr(theme::s_16())
-                .pb(theme::s_16())
+                .pl(theme::density_px(12., 16., 16.) + icon_col() + theme::density_px(12., 16., 16.))
+                .pr(theme::density_px(12., 16., 16.))
+                .pb(theme::density_px(8., 12., 16.))
                 .child(body),
         )
         .into_any_element()
@@ -327,11 +327,11 @@ pub(super) fn wrapping_card(
     let row = div()
         .debug_selector(move || id.to_owned())
         .min_h(card_min_h())
-        .px(theme::s_16())
-        .py(theme::s_12())
+        .px(theme::density_px(12., 16., 16.))
+        .py(theme::density_px(5., 10., 12.))
         .flex()
         .items_center()
-        .gap(theme::s_16())
+        .gap(theme::density_px(10., 16., 16.))
         .when(a11y, |d| {
             d.child(crate::a11y::described_scope(title.clone(), spoken))
         })

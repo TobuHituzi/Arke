@@ -18,7 +18,7 @@ use super::super::layout;
 use super::super::ops::DeletePermanently;
 use super::super::toolbar::ToolbarStop as _;
 use super::super::{
-    CopyFiles, CutFiles, DeleteFiles, Explorer, ExplorerEvent, NewFolder, OpenSelected, PasteFiles,
+    CopyFiles, CutFiles, DeleteFiles, Explorer, NewFolder, OpenSelected, PasteFiles,
     RenameFile, ViewColumns, ViewDetails, ViewMode,
 };
 use super::Tone;
@@ -117,7 +117,7 @@ impl Explorer {
             .h(theme::h_ctl())
             .flex()
             .items_center()
-            .gap(theme::s_6())
+            .gap(theme::density_px(4., 5., 6.))
             .when(collapsed, gpui::Styled::justify_center)
             .when(!collapsed && !in_path, |d| d.pl(theme::s_12()).pr(theme::s_4()))
             // The path bar's padding, so the chip sits where the breadcrumbs start.
@@ -224,7 +224,7 @@ impl Explorer {
             // drawn over the view buttons.
             .overflow_hidden()
             .items_center()
-            .gap(theme::s_4())
+            .gap(theme::density_px(2., 3., 4.))
             .child(self.render_folder_buttons(compact, cx));
         Self::bar_space(row, cx).into_any_element()
     }
@@ -316,7 +316,7 @@ impl Explorer {
             .flex()
             .min_w_0()
             .items_center()
-            .gap(theme::s_4())
+            .gap(theme::density_px(2., 3., 4.))
             .children(self.render_compare_chip(cx))
             .children(buttons)
     }
@@ -374,15 +374,8 @@ impl Explorer {
                     let preview = preview_button(self.display.preview_pane, cx);
                     tools.push(self.bar_item(Item::Preview, preview, cx));
                 }
-                Item::Split if shown => {
-                    let split = split_button(
-                        self.pane.split,
-                        cx.listener(|_, _: &ClickEvent, _, cx| {
-                            cx.emit(ExplorerEvent::ToggleSplit);
-                        }),
-                    );
-                    tools.push(self.bar_item(Item::Split, split, cx));
-                }
+                // The split toggle is kept as a command/event, but not drawn in the pane bar.
+                Item::Split => {}
                 _ => {}
             }
         }
@@ -392,14 +385,14 @@ impl Explorer {
             .flex()
             .flex_none()
             .items_center()
-            .gap(theme::s_4())
+            .gap(theme::density_px(2., 3., 4.))
             .children(tools);
         Self::bar_space(
             div()
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(theme::s_4())
+                .gap(theme::density_px(2., 3., 4.))
                 .child(tools),
             cx,
         )
@@ -507,7 +500,7 @@ impl Explorer {
             .flex()
             .min_w_0()
             .items_center()
-            .gap(theme::s_4())
+            .gap(theme::density_px(2., 3., 4.))
             .overflow_hidden();
         for item in actions {
             if *item == Item::Peer {
@@ -849,7 +842,7 @@ impl Explorer {
                 .flex()
                 .min_w_0()
                 .items_center()
-                .gap(theme::s_4())
+                .gap(theme::density_px(2., 3., 4.))
                 .when(copy, |d| {
                     d.child(peer_button(
                         "sel-copy-peer",
@@ -1188,7 +1181,7 @@ fn peer_button(
         .when(show_label, |d| d.flex_shrink(1.).min_w(theme::s_32()))
         .when(!show_label, gpui::Styled::flex_none)
         .items_center()
-        .gap(theme::s_6())
+        .gap(theme::density_px(4., 5., 6.))
         .rounded(theme::r_8())
         .border_1()
         .border_color(theme::signal_line())

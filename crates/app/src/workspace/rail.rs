@@ -665,7 +665,11 @@ impl Sidebar {
     }
 
     /// The collapsed sidebar.
-    pub(super) fn render_rail(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn render_rail(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let horizontal = Workspace::horizontal_tabs(cx);
         let home_open = self.props.home_open;
         let settings_open = self.props.settings_open;
@@ -741,6 +745,8 @@ impl Sidebar {
                         .child(Workspace::sidebar_toggle(self.workspace.clone())),
                 )
             })
+            // The search box stays reachable when the sidebar is collapsed to its rail.
+            .children(self.render_rail_search(window, cx))
             // Back and forward, which the full sidebar has in its title row.
             .children(self.rail_nav(cx))
             .when(runs.sticky_home && !home_hidden, |d| {

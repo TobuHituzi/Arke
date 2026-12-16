@@ -1160,10 +1160,10 @@ impl Explorer {
             .relative()
             .flex_1()
             .min_w_0()
-            .h(theme::h_ctl())
+            .h(theme::density_px(26., 28., 32.))
             .flex()
             .items_center()
-            .px(theme::s_4())
+            .px(theme::density_px(2., 4., 4.))
             .rounded(theme::r_8())
             .border_1()
             .bg(fill)
@@ -1769,7 +1769,7 @@ fn home_crumb() -> AnyElement {
                 .whitespace_nowrap()
                 .min_w_0()
                 .truncate()
-                .text_size(theme::fs_15())
+                .text_size(theme::fs_14())
                 .font_weight(theme::FW_STRONG)
                 .text_color(theme::text())
                 .child(t!("home.title").into_owned()),
@@ -1797,8 +1797,8 @@ fn crumb_piece(
         .id(("crumb", i))
         .a11y_lazy(gpui::Role::Link, || label.clone())
         .relative()
-        .px(theme::s_6())
-        .py(theme::s_2())
+        .px(theme::density_px(3., 5., 6.))
+        .py(theme::density_px(1., 1., 2.))
         .rounded(theme::r_4())
         .cursor_pointer()
         .whitespace_nowrap()
@@ -1806,7 +1806,7 @@ fn crumb_piece(
         .min_w_0()
         .truncate()
         .when(is_last, |d| {
-            d.text_size(theme::fs_15())
+            d.text_size(theme::fs_14())
                 .font_weight(theme::FW_STRONG)
                 .text_color(theme::text())
         })
@@ -1961,6 +1961,7 @@ fn chevron(
             0.
         })
         .into_div()
+        .w(theme::density_px(16., 18., 20.))
 }
 
 fn menu_panel(id: &'static str) -> gpui::Stateful<gpui::Div> {

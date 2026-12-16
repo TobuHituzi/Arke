@@ -115,31 +115,35 @@ fn press(cx: &mut VisualTestContext, at: Point<Pixels>) {
     settle(cx);
 }
 
-/// #533: twelve tabs in a 1200 px window used to shrink to "Qu…". They now stop at the minimum
-/// width and the strip scrolls, so each title keeps a dozen characters on an inactive tab and
-/// most of that with the close button showing.
+/// Tabs shrink to fit a row before wrapping, and all stay visible instead of scrolling.
 #[gpui::test]
 fn many_tabs_keep_readable_titles(cx: &mut TestAppContext) {
     let (ws, cx) = strip_with_tabs(cx, 12, 12, 1200.);
-    assert!(
-        ws.update(cx, |ws, _| ws.strip_max_offset_for_test()) > px(0.),
-        "twelve tabs overflow the strip"
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.strip_max_offset_for_test()),
+        px(0.),
+        "wrapped tabs don't scroll"
     );
-    let inactive_room = title_start(cx, 12);
-    let active_room = title_start(cx, 10);
+    let strip = bounds(cx, "tab-strip-0");
+    let mut rows: Vec<Pixels> = Vec::new();
     for ix in 0..12 {
         let tab = bounds(cx, tab_part("tab", ix));
         assert!(
-            tab.size.width >= theme::scaled_px(160.) - px(0.5),
-            "tab {ix} stops at the minimum width: {tab:?}"
+            tab.size.width >= theme::scaled_px(80.) - px(0.5)
+                && tab.size.width <= theme::scaled_px(200.) + px(0.5),
+            "tab {ix} is shrunk within bounds: {tab:?}"
+        );
+        assert!(
+            tab.left() >= strip.left() - px(1.) && tab.right() <= strip.right() + px(1.),
+            "tab {ix} stays inside the strip: {tab:?} in {strip:?}"
         );
         let title = bounds(cx, tab_part("tab-title", ix)).size.width;
-        let room = if ix == 0 { active_room } else { inactive_room };
-        assert!(
-            title >= room,
-            "tab {ix}'s title has {title:?}, wanted at least {room:?}"
-        );
+        assert!(title > px(20.), "tab {ix}'s title remains readable: {title:?}");
+        if !rows.iter().any(|y| (*y - tab.top()).abs() < px(1.)) {
+            rows.push(tab.top());
+        }
     }
+    assert!(rows.len() >= 2, "twelve tabs wrap onto more than one row");
 }
 
 /// An inactive tab's close button is hidden and leaves the title its room; it takes it only
@@ -181,112 +185,49 @@ fn an_inactive_tab_keeps_the_close_buttons_room(cx: &mut TestAppContext) {
     );
 }
 
-/// Whether the strip can scroll back and forward, as its buttons show it.
 fn edges(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (bool, bool) {
     ws.update(cx, |ws, _| ws.strip_edges_for_test())
 }
 
-/// #541: the scroll buttons show only while the tabs overflow, sit at both ends of the tabs, are
-/// dimmed at the ends, and step the strip about a tab at a time.
+/// Overflow wraps into rows instead of showing scroll buttons, and every tab stays visible.
 #[gpui::test]
-fn scroll_buttons_show_when_the_tabs_overflow(cx: &mut TestAppContext) {
-    // Wide enough that three tabs fit the left pane's (half-window) strip.
+fn overflowing_tabs_wrap_instead_of_scrolling(cx: &mut TestAppContext) {
     let (ws, cx) = strip_with_tabs(cx, 14, 3, 2400.);
+    let first = bounds(cx, "tab-0");
+    let second = bounds(cx, "tab-1");
+    assert!(
+        (first.top() - second.top()).abs() < px(1.),
+        "three tabs share one row: {first:?} {second:?}"
+    );
     assert!(
         cx.debug_bounds("strip-scroll-left").is_none()
             && cx.debug_bounds("strip-scroll-right").is_none(),
-        "three tabs fit: no buttons"
+        "no scroll buttons"
     );
 
     open_more(&ws, cx, 3, 14);
     ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
     settle(cx);
-    // The left pane's strip: its first tab sits between the buttons (`tab-strip-tabs` matches
-    // both panes' strips, so it can't be used to tell them apart here).
-    let first_tab = bounds(cx, "tab-0");
-    let tabs = bounds(cx, "tab-strip-tabs-0");
-    let left = bounds(cx, "strip-scroll-left");
-    let right = bounds(cx, "strip-scroll-right");
-    assert!(
-        left.right() <= first_tab.left() + px(0.5) && right.left() >= first_tab.right() - px(0.5),
-        "the buttons at both ends of the tabs: {left:?} {first_tab:?} {right:?}"
-    );
-    assert_eq!(offset(&ws, cx), px(0.), "the first tab, active, is in view");
-    assert_eq!(edges(&ws, cx), (false, true), "only forward at the start");
-    // "All tabs" right after them, before "+", as in the title bar (#318).
-    let all = bounds(cx, "all-tabs");
-    let new_tab = bounds(cx, "strip-new-tab");
-    assert!(
-        all.left() >= right.right() - px(0.5) && all.right() <= new_tab.left() + px(0.5),
-        "between the forward button and +: {right:?} {all:?} {new_tab:?}"
-    );
-
-    // Back at the start does nothing.
-    press(cx, left.center());
-    assert_eq!(offset(&ws, cx), px(0.));
-
-    // Forward: about one tab.
-    let step = bounds(cx, "tab-1").size.width + theme::s_4();
-    press(cx, right.center());
-    let moved = -offset(&ws, cx);
-    assert!(
-        moved > px(0.) && moved <= step + px(1.),
-        "one press moves about a tab: {moved:?} of {step:?}"
-    );
-    assert_eq!(edges(&ws, cx), (true, true));
-
-    // On to the end, where forward stops.
-    let max = ws.update(cx, |ws, _| ws.strip_max_offset_for_test());
-    for _ in 0..20 {
-        if offset(&ws, cx) <= -max + px(0.5) {
-            break;
+    let strip = bounds(cx, "tab-strip-0");
+    let mut tops: Vec<Pixels> = Vec::new();
+    for ix in 0..14 {
+        let tab = bounds(cx, tab_part("tab", ix));
+        assert!(
+            tab.left() >= strip.left() - px(1.) && tab.right() <= strip.right() + px(1.),
+            "tab {ix} is inside the strip: {tab:?} in {strip:?}"
+        );
+        if !tops.iter().any(|y| (*y - tab.top()).abs() < px(1.)) {
+            tops.push(tab.top());
         }
-        let at = bounds(cx, "strip-scroll-right").center();
-        press(cx, at);
     }
-    assert!(offset(&ws, cx) <= -max + px(0.5), "the end is reached");
-    assert_eq!(edges(&ws, cx), (true, false), "only back at the end");
-    let end = offset(&ws, cx);
-    let at = bounds(cx, "strip-scroll-right").center();
-    press(cx, at);
-    assert_eq!(offset(&ws, cx), end, "forward at the end does nothing");
-    let last = tab_part("tab", 13);
-    let last_tab = bounds(cx, last);
-    assert!(
-        last_tab.right() <= tabs.right() + px(1.),
-        "the last tab shows: {last_tab:?} in {tabs:?}"
-    );
-
-    // Back steps toward the start again.
-    let at = bounds(cx, "strip-scroll-left").center();
-    press(cx, at);
-    assert!(offset(&ws, cx) > end, "back moves toward the start");
-
-    // Switching tabs still brings the active one into view.
-    for ix in [5, 0] {
-        ws.update_in(cx, |ws, window, cx| ws.activate(ix, window, cx));
-        settle(cx);
-    }
-    let first = bounds(cx, "tab-0");
-    assert!(
-        first.left() >= tabs.left() - px(1.),
-        "the active tab is scrolled into view: {first:?} in {tabs:?}"
-    );
-
-    // Fewer tabs again: the buttons go.
-    for _ in 0..11 {
-        ws.update_in(cx, |ws, window, cx| {
-            let last = ws.tab_views().count() - 1;
-            ws.close_tab(last, window, cx);
-        });
-    }
-    settle(cx);
+    assert!(tops.len() >= 2, "fourteen tabs wrap onto rows");
     assert!(
         cx.debug_bounds("strip-scroll-left").is_none()
             && cx.debug_bounds("strip-scroll-right").is_none(),
-        "three tabs fit again: no buttons"
+        "still no scroll buttons"
     );
-    assert!(cx.debug_bounds("all-tabs").is_none(), "nor the list");
+    assert_eq!(offset(&ws, cx), px(0.));
+    assert_eq!(edges(&ws, cx), (false, false));
 }
 
 /// A tab on the strip shows its folder's full path on hover, as a tab in the sidebar does; the
@@ -296,10 +237,10 @@ fn a_tab_on_the_strip_shows_its_path_on_hover(cx: &mut TestAppContext) {
     let (ws, cx) = strip_with_tabs(cx, 14, 14, 1200.);
     let tab = bounds(cx, "tab-1");
     assert!(
-        tab.size.width >= theme::scaled_px(160.) - px(0.5),
+        tab.size.width >= theme::scaled_px(80.) - px(0.5),
         "{tab:?}"
     );
-    assert!(cx.debug_bounds("strip-scroll-right").is_some());
+    assert!(cx.debug_bounds("strip-scroll-right").is_none());
     assert_eq!(
         ws.update(cx, |ws, cx| ws.tab_tip(1, cx)),
         Some(folder(1)),

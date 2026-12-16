@@ -45,19 +45,19 @@ pub(super) fn preview_drag_max() -> gpui::Pixels {
 }
 /// Details row padding: left and right (the last column keeps this much air before its divider).
 pub(super) fn row_pad_l() -> Pixels {
-    theme::s_12()
+    theme::density_px(8., 12., 12.)
 }
 pub(super) fn row_pad_r() -> Pixels {
-    theme::s_16()
+    theme::density_px(8., 12., 16.)
 }
 /// Gap between Details columns. A column's divider sits in the middle of the gap after it.
 pub(super) fn col_gap() -> Pixels {
-    theme::s_12()
+    theme::density_px(8., 10., 12.)
 }
 /// Blank strip right of the columns, even when they fill the pane or scroll: there's always empty
 /// space beside the rows to right-click for the folder menu or to start a marquee.
 pub(super) fn list_gutter() -> Pixels {
-    theme::s_24()
+    theme::density_px(12., 16., 24.)
 }
 /// Horizontal space a Details row can't use for columns: [`paper_margin()`], the list's left
 /// inset ([`theme::list_inset()`]) and right padding (8), [`list_gutter()`], the row's padding

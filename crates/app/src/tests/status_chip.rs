@@ -108,7 +108,7 @@ fn the_row_shows_the_item_count_under_the_list(cx: &mut TestAppContext) {
     let info = bounds(cx, "status-row-info");
     let first = bounds(cx, "row-0");
     assert!(
-        (info.left() - (first.left() + crate::theme::s_12())).abs() <= px(1.),
+        (info.left() - (first.left() + crate::theme::density_px(8., 12., 12.))).abs() <= px(1.),
         "lined up with the Name column: {info:?} {first:?}"
     );
     assert!(cx.debug_bounds("status-row-selection").is_none());
