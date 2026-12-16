@@ -6,7 +6,8 @@ Base: bed81cd (v0.13.1), branch `pane-tabs`. Design canon:
 
 Model: `Workspace { panes: [PaneGroup; 2], focused, ratio, synced, compare }`,
 `PaneGroup { tabs: Vec<Tab>, active }`, new `Tab` = old `Pane` + id/pinned/name.
-Fixed 2 panes, always visible (stage 2). Pages keep full-window takeover.
+Fixed 2 panes, always visible (stage 2). Pages render in their owning pane's column
+(stage 5 step 1); their layouts are not yet fitted to half width (steps 2–5).
 Last tab in a pane: closing it replaces it with a home-folder tab in that pane;
 the window only closes when the last tab of *both* panes is closed (existing
 `LastTabAction` then applies). Sidebar vertical tabs, title-bar tabs and
@@ -135,6 +136,53 @@ after the work (per global /tmp rule); the extracted root is rebuildable from
   unfocused pane republishes too. `open` still acts in the focused pane.
   `docs/integration.md` updated.
 
+### Stage 5 step 1 — pages in pane columns (done)
+
+- Side-aware predicates: `shows(owner)` now means the owning tab is its own pane's active
+  tab (`tab_of(owner) == (side, panes[side].active)`), with `shows_at(owner, side)` beside
+  it. `page_shown`/`home_open`/`settings_open`/`recycle_open`/`whats_new_open`/
+  `welcome_open` and the `*_focus` helpers take a `side`: rendering passes the pane's own
+  side, keyboard/sidebar/title/status paths pass `self.focused` (so a page in the other
+  pane no longer hijacks GoUp/Ctrl+L/F6/swipe/sidebar "here" in the focused pane, and
+  `take_shown_page` only steps aside the focused pane's page). `home_at(side)` replaces
+  the focused-only `home_here`; the per-frame Home sync (places/favorites/favorite
+  images, recent-removal) now covers every Home shown in either column, each from its
+  owning tab's places. `hand_start_clock` is again untimed while the focused pane shows a
+  page. Same-kind uniqueness (`go_to_page` switches to the tab that has the page) and the
+  session format are unchanged, as is the `panes`/`tabs` integration API.
+- Per-column rendering: `render_body`'s full-window page branch is gone; `pane_column`
+  draws `pane_page(side)` (Settings → Recycle → Home → What's New → Welcome, as the
+  window used to pick) when the pane's active tab owns a page, else its folder list, so
+  the other pane stays visible and usable and both panes may show different pages at
+  once. The page renders keep their own header row (title/search) but no longer draw a
+  second tab strip (`tab_strip_under_bar` removed; the column draws each pane's strip)
+  or window chrome (`page_caption`/`page_lead` removed; the window title row carries the
+  lead and caption buttons, and the Settings panel's own caption went with them). Page
+  layouts inside the column are otherwise unchanged, so they look broken at half width,
+  as this step allows.
+- Tests: `cargo check -p arke-app --tests` and `cargo build -p arke-app` pass.
+  Serial subsets green include tabs (53 passed), windows (26), top_bar (31),
+  settings_search (10), settings_reset (5), page_filter (6), tests_onboarding (16),
+  recycle_bin (19), tests_home_favorites (7), integration_api (6), search (7),
+  layout_entry (4), quiet_update (22), source_checks (11), workspaces_more (4),
+  tabs_and_panes (3), tab_strip (4), preview_pane (2) and sidebar_home (1).
+  Full lib suite under cargo-nextest (one process per test): **1631 passed, 17 failed,
+  565 skipped** — every failure is a Settings/What's New page now drawn at column width
+  while its internal layout still assumes window width (targets clipped outside the
+  column paper, card breakpoints keyed to the window): `keyboard_reach`
+  reset_settings_by_keyboard ×2, `menu_customize` ×3, `popup_menus` settings dropdowns
+  ×5, `settings_page` ×4 (report copy ×2, wheel scrolling ×2), `text_input_menu` ×1 and
+  `whats_new` card widths ×2. Those are steps 3–4 (half-width layouts) and step 5 (test
+  updates in `tests/tabs.rs`/`keyboard_reach.rs` and the settings/whats_new groups).
+  The startup cold-start tests still interfere in one shared process (pre-existing;
+  they pass one-per-process under nextest).
+- Known step-1 leftovers: the window title row is still the focused folder's (path bar
+  and search box of the folder under a focused page show above the column; the pages'
+  header search boxes duplicate them — §3/PathBoxSlot work in steps 2–3); the shared
+  preview still follows the focused pane even while it shows a page, and the F6/Tab
+  ring still treats a focused page as the only list stop (both step 5); Settings still
+  leaves its blank strip-room row inside the panel (step 3).
+
 ## Verification (final)
 
 - `cargo check -p arke-app` and `--tests` pass; `cargo build -p arke-app` links (3m44s here,
@@ -152,8 +200,10 @@ after the work (per global /tmp rule); the extracted root is rebuildable from
 
 ## Known gaps / follow-ups
 
-- Stage 5 (pages inside one pane column) not done, per the brief's prototype scope: pages
-  still take the whole window.
+- Stage 5 steps 2–5 not done: Home/Settings/Recycle/What's New/Welcome/Workspaces
+  half-width layouts (the 17 nextest failures above), then the F6/focus ring, shared
+  preview while a page is focused, tab drop on a page column, and the page test
+  rewrites. Step 1 (above) put the pages in their pane columns only.
 - The new access-key letters (`access.copy_to_peer` = Y, `access.move_to_peer` = V) and the
   `tabs.drop_other_pane` sentence are English-chosen in every locale; localize them properly.
 - `ctx.split_on`/`ctx.split_off` strings remain for now-unreachable states.
@@ -161,3 +211,8 @@ after the work (per global /tmp rule); the extracted root is rebuildable from
 - The zig-cc shim, extracted `-dev` packages and helper scripts used to build on this Linux
   box lived under `/tmp/opencode` and are deleted after this work; `cargo-nextest` was
   installed to `~/.cargo/bin` (the repo's documented test runner) and left there.
+  Stage 5 step 1 recreated them under `/tmp/opencode/arke-stage5/` (Ubuntu `zig0.15` +
+  `libclang-common-20-dev` for zig's stddef.h, the gpui `-dev` set including
+  `libfontconfig-dev`, `libgio-2.0-dev` and `libxkbcommon-x11-dev`, broken `.so`
+  symlinks repointed at the system runtimes, `ARKE_UNPORTED=1`) and deleted them again
+  after verification, rebuildable the same way from `apt-get download`.

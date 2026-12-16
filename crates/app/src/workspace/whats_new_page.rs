@@ -1090,12 +1090,12 @@ struct PretendBuild(String, Option<build_info::Channel>);
 impl Global for PretendBuild {}
 
 impl Workspace {
-    /// Whether the active tab is showing What's new.
-    pub(super) fn whats_new_open(&self) -> bool {
+    /// Whether pane `side`'s active tab is showing What's new.
+    pub(super) fn whats_new_open(&self, side: usize) -> bool {
         self.pages
             .whats_new
             .as_ref()
-            .is_some_and(|p| self.shows(&p.owner))
+            .is_some_and(|p| self.shows_at(&p.owner, side))
     }
 
     /// Opens the page in a new tab (or the tab that already has it, showing `mode`).
@@ -1127,16 +1127,18 @@ impl Workspace {
             owner,
             _events: events,
         });
-        if let Some(focus) = self.whats_new_focus(cx) {
+        if let Some(focus) = self.whats_new_focus(self.focused, cx) {
             window.focus(&focus, cx);
         }
         cx.notify();
     }
 
-    pub(super) fn whats_new_focus(&self, cx: &App) -> Option<FocusHandle> {
+    /// Focus handle of the What's new page, while pane `side`'s active tab shows it.
+    pub(super) fn whats_new_focus(&self, side: usize, cx: &App) -> Option<FocusHandle> {
         self.pages
             .whats_new
             .as_ref()
+            .filter(|p| self.shows_at(&p.owner, side))
             .map(|p| p.view.focus_handle(cx))
     }
 
@@ -1318,17 +1320,20 @@ impl Workspace {
         self.pages.whats_new.as_ref().map(|p| p.view.clone())
     }
 
-    /// What's new page for the content area, or `None` when closed.
+    /// What's new page for pane `side`'s column, or `None` when its active tab doesn't show
+    /// it. The column already carries the pane's tab strip and the window's title row (with the
+    /// window buttons), so the page keeps only its own header row over its paper.
     pub(super) fn render_whats_new_page(
         &self,
-        window: &Window,
+        side: usize,
+        _window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let page = self
             .pages
             .whats_new
             .as_ref()
-            .filter(|p| self.shows(&p.owner))?;
+            .filter(|p| self.shows_at(&p.owner, side))?;
         let top_bar = div()
             .h(theme::h_bar())
             .flex_none()
@@ -1336,7 +1341,6 @@ impl Workspace {
             .items_center()
             .gap(theme::s_2())
             .pr(theme::s_8())
-            .children(Self::page_lead(cx))
             .child(
                 div()
                     .flex()
@@ -1356,8 +1360,7 @@ impl Workspace {
                             .child(t!("whats_new.title").into_owned()),
                     ),
             )
-            .child(super::drag_area("whats-new-drag", cx).flex_1().h_full())
-            .children(Self::page_caption(window, cx));
+            .child(super::drag_area("whats-new-drag", cx).flex_1().h_full());
         Some(
             div()
                 .id("whats-new-page")
@@ -1367,7 +1370,6 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .child(top_bar)
-                .children(self.tab_strip_under_bar(window, cx))
                 .child(
                     div()
                         .relative()

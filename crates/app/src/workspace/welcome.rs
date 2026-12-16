@@ -1423,20 +1423,20 @@ pub(crate) fn open_guide(back: Option<FocusHandle>, window: &Window, cx: &mut Ap
 }
 
 impl Workspace {
-    /// Whether the active tab shows the welcome page.
-    pub(super) fn welcome_open(&self) -> bool {
+    /// Whether pane `side`'s active tab shows the welcome page.
+    pub(super) fn welcome_open(&self, side: usize) -> bool {
         self.pages
             .welcome
             .as_ref()
-            .is_some_and(|p| self.shows(&p.owner))
+            .is_some_and(|p| self.shows_at(&p.owner, side))
     }
 
-    /// Get started's focus, while the active tab shows the page.
-    pub(super) fn welcome_focus(&self, cx: &App) -> Option<FocusHandle> {
+    /// Get started's focus, while pane `side`'s active tab shows the page.
+    pub(super) fn welcome_focus(&self, side: usize, cx: &App) -> Option<FocusHandle> {
         self.pages
             .welcome
             .as_ref()
-            .filter(|p| self.shows(&p.owner))
+            .filter(|p| self.shows_at(&p.owner, side))
             .map(|p| p.view.focus_handle(cx))
     }
 
@@ -1503,10 +1503,16 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Esc, or Back in the sidebar: the page the active tab shows goes without changing anything
-    /// (but that it isn't offered again).
+    /// Esc, or Back in the sidebar: the page shown in either pane goes without changing
+    /// anything (but that it isn't offered again). There is only one welcome page, and the
+    /// sidebar's Back only asks while the focused pane shows it.
     pub(super) fn close_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.welcome_open() {
+        if !self
+            .pages
+            .welcome
+            .as_ref()
+            .is_some_and(|p| self.shows(&p.owner))
+        {
             return;
         }
         let Some(page) = self.pages.welcome.take() else {
@@ -1524,7 +1530,7 @@ impl Workspace {
         // A control's own focus is gone once its tab was hidden: only a page's focus, which
         // stays, is worth going back to.
         if let Some(back) = page.back
-            && self.page_focus(cx).as_ref() == Some(&back)
+            && self.page_focus(self.focused, cx).as_ref() == Some(&back)
         {
             window.focus(&back, cx);
         }
@@ -1574,17 +1580,20 @@ impl Workspace {
         }
     }
 
-    /// The welcome page for the content area, or `None` when the active tab doesn't show it.
+    /// The welcome page for pane `side`'s column, or `None` when its active tab doesn't show
+    /// it. The column already carries the pane's tab strip and the window's title row (with the
+    /// window buttons), so the page keeps only its own header row over its paper.
     pub(super) fn render_welcome_page(
         &self,
-        window: &Window,
+        side: usize,
+        _window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let page = self
             .pages
             .welcome
             .as_ref()
-            .filter(|p| self.shows(&p.owner))?;
+            .filter(|p| self.shows_at(&p.owner, side))?;
         let top_bar = div()
             .h(theme::h_bar())
             .flex_none()
@@ -1611,8 +1620,7 @@ impl Workspace {
                             .child(t!("onboarding.welcome").into_owned()),
                     ),
             )
-            .child(super::drag_area("welcome-drag", cx).flex_1().h_full())
-            .child(crate::explorer::caption_buttons(window));
+            .child(super::drag_area("welcome-drag", cx).flex_1().h_full());
         Some(
             div()
                 .id("welcome-tab")
@@ -1622,7 +1630,6 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .child(top_bar)
-                .children(self.tab_strip_under_bar(window, cx))
                 .child(
                     div()
                         .relative()

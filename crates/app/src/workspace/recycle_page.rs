@@ -1,4 +1,5 @@
-//! Recycle Bin page. Opened from its row in the sidebar's pinned list; replaces the panes, like Settings.
+//! Recycle Bin page. Opened from its row in the sidebar's pinned list; shown in its owning tab's
+//! pane column, like Settings.
 //! The page itself is in `recycle_bin.rs`; this handles open/close, the top bar, and yielding on navigation.
 
 use gpui::{AnyElement, App, ClickEvent, Context, Entity, Subscription, Window, div, prelude::*};
@@ -24,12 +25,12 @@ pub(super) struct RecyclePage {
 }
 
 impl Workspace {
-    /// Whether the active tab is showing the Recycle Bin.
-    pub(super) fn recycle_open(&self) -> bool {
+    /// Whether pane `side`'s active tab is showing the Recycle Bin.
+    pub(super) fn recycle_open(&self, side: usize) -> bool {
         self.pages
             .recycle
             .as_ref()
-            .is_some_and(|p| self.shows(&p.owner))
+            .is_some_and(|p| self.shows_at(&p.owner, side))
     }
 
     /// Switches to the tab that already has it open, otherwise opens it in a new or the current tab.
@@ -76,7 +77,7 @@ impl Workspace {
         }
         let shell = Arc::clone(&self.services.shell);
         let back = self
-            .page_focus(cx)
+            .page_focus(self.focused, cx)
             .unwrap_or_else(|| gpui::Focusable::focus_handle(self.active_view().read(cx), cx));
         let view = cx.new(|cx| RecycleBin::ask_only(shell, job, back, window, cx));
         let events = cx.subscribe_in(&view, window, Self::on_recycle_event);
@@ -113,9 +114,14 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn recycle_focus(&self, cx: &App) -> Option<gpui::FocusHandle> {
+    /// Focus handle of the Recycle Bin page, while pane `side`'s active tab shows it.
+    pub(super) fn recycle_focus(&self, side: usize, cx: &App) -> Option<gpui::FocusHandle> {
         use gpui::Focusable as _;
-        self.pages.recycle.as_ref().map(|p| p.view.focus_handle(cx))
+        self.pages
+            .recycle
+            .as_ref()
+            .filter(|p| self.shows_at(&p.owner, side))
+            .map(|p| p.view.focus_handle(cx))
     }
 
     pub(super) fn close_recycle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -174,8 +180,8 @@ impl Workspace {
         }
     }
 
-    /// The Recycle Bin page as the search box's interface sees it, while the active tab shows
-    /// it.
+    /// The Recycle Bin page as the search box's interface sees it, while the focused pane's
+    /// active tab shows it (the search paths act on the focused pane).
     pub(super) fn recycle_filter_page<'a>(
         &'a self,
         cx: &'a App,
@@ -184,7 +190,7 @@ impl Workspace {
             .pages
             .recycle
             .as_ref()
-            .filter(|p| self.shows(&p.owner))?;
+            .filter(|p| self.shows_at(&p.owner, self.focused))?;
         Some(page.view.read(cx) as &dyn crate::page_filter::FilterPage)
     }
 
@@ -198,9 +204,13 @@ impl Workspace {
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.recycle_pinned = pinned, cx));
     }
 
-    /// Recycle Bin page for the content area, or `None` when closed.
+    /// Recycle Bin page for pane `side`'s column, or `None` when its active tab doesn't show
+    /// it. The column already carries the pane's tab strip and the window's title row (with the
+    /// window buttons), so the page keeps only its own header row (title, search box, pin)
+    /// over its paper.
     pub(super) fn render_recycle_page(
         &self,
+        side: usize,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -208,7 +218,7 @@ impl Workspace {
             .pages
             .recycle
             .as_ref()
-            .filter(|p| self.shows(&p.owner))?;
+            .filter(|p| self.shows_at(&p.owner, side))?;
         let pinned = SettingsStore::global(cx).read(cx).settings.recycle_pinned;
         // The search box, where a folder's is (#559).
         let search = page.view.read(cx).search_box();
@@ -249,10 +259,8 @@ impl Workspace {
                 .items_center()
                 .gap(theme::s_2())
                 .pr(theme::s_8())
-                .children(Self::page_lead(cx))
                 .children(middle)
                 .when(!pinned, |d| d.child(pin()))
-                .children(Self::page_caption(window, cx))
         });
         Some(
             div()
@@ -263,7 +271,6 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .children(top_bar)
-                .children(self.tab_strip_under_bar(window, cx))
                 .child(
                     // Same paper surface as the file list.
                     div()

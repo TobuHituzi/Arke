@@ -605,7 +605,7 @@ impl Sidebar {
                 self.on_window(|this, _: &ClickEvent, window, cx| {
                     // The welcome page alone: the tab it was opened from
                     // (What's new, Settings) comes back and stays.
-                    if this.welcome_open() {
+                    if this.welcome_open(this.focused) {
                         this.close_welcome(window, cx);
                         return;
                     }

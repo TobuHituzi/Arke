@@ -1835,7 +1835,7 @@ impl Workspace {
         };
         // What's new, whose card offers the editor, has no pane bar to arrange: over a folder's
         // tab instead, when there is one.
-        if self.whats_new_open()
+        if self.whats_new_open(self.focused)
             && let Some((side, ix)) = self.panes.iter().enumerate().find_map(|(side, group)| {
                 group.tabs.iter().position(|tab| {
                     self.page_title(tab.view.entity_id()).is_none()

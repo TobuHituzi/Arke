@@ -332,7 +332,7 @@ impl Workspace {
     /// what is shown now, or it would be left on something no longer drawn (#795).
     pub(super) fn keys_follow_content(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self
-            .page_focus(cx)
+            .page_focus(self.focused, cx)
             .unwrap_or_else(|| self.active_view().read(cx).focus_handle(cx));
         if let Some(before) = self.content_keys.replace(now.clone())
             && before != now
@@ -345,7 +345,7 @@ impl Workspace {
     pub(super) fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.note_active(cx);
         let focus = self
-            .page_focus(cx)
+            .page_focus(self.focused, cx)
             .unwrap_or_else(|| self.active_view().read(cx).focus_handle(cx));
         window.focus(&focus, cx);
     }
@@ -430,7 +430,7 @@ impl Workspace {
                 if SettingsStore::global(cx).read(cx).settings.last_tab
                     == crate::settings::LastTabAction::Home
                 {
-                    if !(side == self.focused && self.home_open()) {
+                    if !(side == self.focused && self.home_open(side)) {
                         self.activate_in(side, ix, window, cx);
                         self.remember_closed(side, ix, cx);
                         self.open_home_fresh(false, true, window, cx);
@@ -840,7 +840,7 @@ impl Workspace {
     }
 
     fn new_window_folder(&self, cx: &App) -> Option<PathBuf> {
-        if self.page_shown() {
+        if self.page_shown(self.focused) {
             return None;
         }
         self.active_view()

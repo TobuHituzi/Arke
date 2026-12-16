@@ -611,7 +611,7 @@ impl Workspace {
             // A control that went away inside the page shown (a status line's Fix once fixed)
             // leaves the keyboard on the page, as a dialog keeps it: Tab goes on from there.
             if let Some(near) = near.as_ref()
-                && this.page_focus(cx).as_ref() == Some(near)
+                && this.page_focus(this.focused, cx).as_ref() == Some(near)
             {
                 window.focus(near, cx);
                 return;
@@ -941,7 +941,7 @@ fn drag_area_opening(
 
 impl Focusable for Workspace {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.page_focus(cx)
+        self.page_focus(self.focused, cx)
             .unwrap_or_else(|| self.active_view().read(cx).focus_handle(cx))
     }
 }

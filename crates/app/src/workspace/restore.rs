@@ -360,9 +360,10 @@ impl Workspace {
     }
 
     /// The window's first frame shows the active tab's panes: the active one takes the window's
-    /// start timing. A page on top (Home, Settings) means no folder's start is timed.
+    /// start timing. A page in the focused pane's column (Home, Settings) means no folder's
+    /// start is timed, as when pages covered the whole window.
     pub(super) fn hand_start_clock(&self, clock: StartClock, cx: &mut Context<Self>) {
-        if clock == StartClock::Untimed {
+        if clock == StartClock::Untimed || self.page_shown(self.focused) {
             return;
         }
         let view = self.active_view().clone();

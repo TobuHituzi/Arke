@@ -50,21 +50,7 @@ impl Workspace {
         }
     }
 
-    /// The window buttons at the end of a page's own title row; none with the tabs in the title
-    /// bar, whose row has them.
-    pub(super) fn page_caption(window: &Window, cx: &App) -> Option<AnyElement> {
-        (!Self::tabs_in_title(cx))
-            .then(|| crate::explorer::caption_buttons(window).into_any_element())
-    }
-
-    /// The start of a page's own title row (tabs on top in a row of their own): the mark and
-    /// Settings while the sidebar's column isn't drawn ([`Self::window_lead`]), as a folder
-    /// tab's title row has them.
-    pub(super) fn page_lead(cx: &mut Context<Self>) -> Option<AnyElement> {
-        theme::sidebar_gone().then(|| Self::window_lead(cx))
-    }
-
-    /// The middle of a page's own title row (the tabs not in the title bar): the page's `name`
+    /// The middle of a page's own header row (the tabs not in the title bar): the page's `name`
     /// with its `icon`, then its `search` box where a folder tab's search box is (as far into the
     /// row and as wide, `explorer::title_search_place`), the room around them the window's drag
     /// area (`drag`: the ids of the two parts). Switching between a folder tab and the page
@@ -106,8 +92,8 @@ impl Workspace {
         match place {
             Some((inset, width)) => vec![
                 label,
-                // Less the row's gaps before and after it, and after the mark and Settings
-                // ([`Self::page_lead`]), which a folder's title row has outside its own.
+                // Less the row's gaps before and after it, and after the mark and Settings,
+                // which the window's title row (outside a page's own header) has.
                 lead.flex_none()
                     .w((inset - name_w - theme::s_2() * gaps).max(theme::s_2()))
                     .into_any_element(),

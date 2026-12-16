@@ -177,7 +177,7 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, a: &crate::explorer::FocusPathBar, window, cx| {
                 // Home has the path bar too (#479): the key edits it there, and Home stays.
-                if let Some(home) = this.home_focus(cx) {
+                if let Some(home) = this.home_focus(this.focused, cx) {
                     let view = this.active_view().clone();
                     view.update(cx, |e, cx| e.edit_path_on_home(home, window, cx));
                     return;
@@ -186,7 +186,7 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, a: &crate::explorer::GoUp, window, cx| {
                 // Nothing is above Home (#878); its Up button is disabled too.
-                if this.home_open() {
+                if this.home_open(this.focused) {
                     return;
                 }
                 // Another page steps aside; from a drive's root Up would open Home over it.
@@ -377,8 +377,8 @@ impl Render for Workspace {
 const STATUS_REACH: f32 = 24.;
 
 impl Workspace {
-    /// The window under its overlays: the sidebar's column and what the active tab shows (a
-    /// page, or the panes), with the tabs over it when they are in the title bar.
+    /// The window under its overlays: the sidebar's column and the two panes (each showing its
+    /// active tab's folder or page), with the tabs over it when they are in the title bar.
     fn render_body(
         &self,
         start_clock: crate::explorer::StartClock,
@@ -397,26 +397,10 @@ impl Workspace {
             .flex()
             .flex_col()
             .child(self.sidebar.clone());
-        // Settings and Recycle Bin pages replace the panes; the sidebar stays.
-        let content = match self.render_settings_page(window, cx) {
-            Some(page) => page,
-            None => match self.render_recycle_page(window, cx) {
-                Some(page) => page,
-                None => match self.render_home_page(window, cx) {
-                    Some(page) => page,
-                    None => {
-                        if let Some(page) = self.render_whats_new_page(window, cx) {
-                            page
-                        } else if let Some(page) = self.render_welcome_page(window, cx) {
-                            page
-                        } else {
-                            self.hand_start_clock(start_clock, cx);
-                            self.render_panes(window, cx)
-                        }
-                    }
-                },
-            },
-        };
+        // Pages live inside their owning pane's column (`pane_page` in `panes.rs`): the panes
+        // are always drawn, and the sidebar stays.
+        self.hand_start_clock(start_clock, cx);
+        let content = self.render_panes(window, cx);
         // Tabs in the title bar: the window's title row (tabs, window buttons) is over whatever
         // the tab shows, which then has no title row of its own (`title_bar.rs`).
         let content = if Self::tabs_in_title(cx) {
@@ -479,7 +463,7 @@ impl Workspace {
     /// inside, takes no pointer and draws nothing. Only while a screen reader is attached, and
     /// none while a page (Home, Settings, the Recycle Bin) is shown.
     fn render_status_line(&self, cx: &App) -> Option<AnyElement> {
-        if !crate::a11y::active() || self.page_focus(cx).is_some() {
+        if !crate::a11y::active() || self.page_focus(self.focused, cx).is_some() {
             return None;
         }
         let text = self.active_view().read(cx).status_line(cx)?;
@@ -499,18 +483,6 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// Horizontal tabs: tabs on the top row like a browser, caption buttons on the far right.
-    /// Tabs on top: the strip under the title row (of the panes, or of the page shown instead).
-    /// None with the tabs in the title bar, where the window's title row has them
-    /// (`title_bar.rs`).
-    pub(super) fn tab_strip_under_bar(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        Self::strip_own_row(cx).then(|| self.render_tab_strip(self.focused, false, window, cx))
-    }
-
     /// While tabs closed with the mouse keep their widths (#488): watches the window's pointer
     /// and lets them go once it is off the strip. The tabs over the strip take its hover, so the
     /// strip's own hover can't tell.

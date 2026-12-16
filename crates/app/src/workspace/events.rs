@@ -104,7 +104,7 @@ impl Workspace {
         if stepped_by_history && self.active_view().entity_id() == source.entity_id() {
             self.recycle_follow_navigation(cx);
             self.home_follow_navigation(cx);
-            if !self.page_shown() {
+            if !self.page_shown(self.focused) {
                 self.focus_active(window, cx);
             }
         } else if kind != NavKind::Refresh

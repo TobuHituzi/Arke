@@ -170,8 +170,8 @@ impl Workspace {
         let swipe = &mut self.nav.swipe;
         swipe.last = Some(now);
         let back = delta.x > 0.;
-        let list_scrolls =
-            self.page_focus(cx).is_none() && self.active_view().read(cx).can_scroll_sideways(back);
+        let list_scrolls = self.page_focus(self.focused, cx).is_none()
+            && self.active_view().read(cx).can_scroll_sideways(back);
         let swipe = &mut self.nav.swipe;
         if list_scrolls || (swipe.lines != 0. && (swipe.lines > 0.) != back) {
             swipe.lines = 0.;

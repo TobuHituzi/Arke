@@ -681,12 +681,12 @@ impl Workspace {
         });
     }
 
-    /// Whether the active tab is showing Settings.
-    pub(super) fn settings_open(&self) -> bool {
+    /// Whether pane `side`'s active tab is showing Settings.
+    pub(super) fn settings_open(&self, side: usize) -> bool {
         self.pages
             .settings
             .as_ref()
-            .is_some_and(|p| self.shows(&p.owner))
+            .is_some_and(|p| self.shows_at(&p.owner, side))
     }
 
     /// Called before paint: closes Settings once its tab is gone or has navigated elsewhere.
@@ -700,30 +700,23 @@ impl Workspace {
         }
     }
 
-    /// The Settings view for the content area, or `None` when the active tab doesn't show it.
-    /// With the tabs on top, the window's tab strip sits under the page's title row, as on the
-    /// other pages: the workspace draws it there, over the room the page leaves for it (see
-    /// `SettingsPanel::strip_room`), so the page draws from its own state only.
+    /// The Settings view for pane `side`'s column, or `None` when its active tab doesn't show
+    /// it. The column already carries that pane's tab strip over the page, so the workspace
+    /// draws no strip of its own here any more; the panel still leaves the blank strip room
+    /// under its header until its half-width layout lands (stage 5 step 3).
     pub(super) fn render_settings_page(
         &self,
-        window: &Window,
-        cx: &mut Context<Self>,
+        side: usize,
+        _window: &Window,
+        _cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let panel = self
             .pages
             .settings
             .as_ref()
-            .filter(|p| self.shows(&p.owner))?
+            .filter(|p| self.shows_at(&p.owner, side))?
             .panel
             .clone();
-        let strip = self.tab_strip_under_bar(window, cx).map(|strip| {
-            div()
-                .absolute()
-                .top(theme::h_bar())
-                .left_0()
-                .right_0()
-                .child(strip)
-        });
         Some(
             div()
                 .relative()
@@ -732,7 +725,6 @@ impl Workspace {
                 .h_full()
                 .flex()
                 .child(panel)
-                .children(strip)
                 .into_any_element(),
         )
     }
@@ -1148,15 +1140,17 @@ impl SettingsPanel {
         true
     }
 
-    /// Room under the title row for the window's tab strip, while the tabs are on top: the
-    /// workspace draws the strip over it (`Workspace::render_settings_page`), as tall as the
-    /// title row.
+    /// Room under the title row for the window's tab strip, while the tabs are on top, as tall
+    /// as the title row. The pane column's own strip now sits over the page as a whole, so this
+    /// is blank space inside the page until the half-width layout reclaims it (stage 5 step 3).
     fn strip_room(cx: &App) -> Option<gpui::Div> {
         Workspace::strip_own_row(cx).then(|| div().h(theme::h_bar()).flex_none())
     }
 
-    /// Settings top bar: title, the search box between drag areas, caption buttons. With the tabs
-    /// in the title bar there is none: the search box is the paper's first row.
+    /// Settings top bar: title and the search box between drag areas. With the tabs in the title
+    /// bar there is none: the search box is the paper's first row. The window lead and the
+    /// caption buttons are the window title row's now: the page sits in a pane column under it,
+    /// so drawing them here too duplicated them.
     fn render_top_bar(
         &self,
         search_box: AnyElement,
@@ -1179,12 +1173,7 @@ impl SettingsPanel {
             .items_center()
             .gap(theme::s_2())
             .pr(theme::s_8())
-            // Without the sidebar's column, what its top row had, as on the other pages.
-            .when(theme::sidebar_gone(), |d| {
-                d.child(Workspace::window_lead_of(self.workspace.clone()))
-            })
             .children(middle)
-            .child(crate::explorer::caption_buttons(window))
     }
 
     /// The category list on the left of the paper. As icons (`compact`), resting the pointer on

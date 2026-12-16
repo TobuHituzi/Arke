@@ -1,4 +1,5 @@
-//! Home page. Opened from the top of the sidebar and replaces the panes, like the Recycle Bin page.
+//! Home page. Opened from the top of the sidebar and shown in its owning tab's pane column, like
+//! the Recycle Bin page.
 //! The page itself is in `home.rs`; this handles open/close, the top bar, and yielding on navigation.
 
 use gpui::{
@@ -116,19 +117,27 @@ impl super::sidebar::Sidebar {
 }
 
 impl Workspace {
-    /// The Home page the active tab shows. Each tab that shows Home has its own page (#530).
-    fn home_here(&self) -> Option<&HomeView> {
-        self.pages.homes.iter().find(|p| self.shows(&p.owner))
+    /// The Home page pane `side`'s active tab shows. Each tab that shows Home has its own page
+    /// (#530), so both panes may show one at once.
+    fn home_at(&self, side: usize) -> Option<&HomeView> {
+        self.pages
+            .homes
+            .iter()
+            .find(|p| self.shows_at(&p.owner, side))
     }
 
-    /// Whether the active tab is showing Home.
-    pub(super) fn home_open(&self) -> bool {
-        self.home_here().is_some()
+    /// Whether pane `side`'s active tab is showing Home. Keyboard paths pass `self.focused`.
+    pub(super) fn home_open(&self, side: usize) -> bool {
+        self.home_at(side).is_some()
     }
 
-    /// Removes the Home page the active tab shows and returns it.
-    pub(super) fn take_home_here(&mut self) -> Option<HomeView> {
-        let ix = self.pages.homes.iter().position(|p| self.shows(&p.owner))?;
+    /// Removes the Home page pane `side`'s active tab shows and returns it.
+    pub(super) fn take_home_at(&mut self, side: usize) -> Option<HomeView> {
+        let ix = self
+            .pages
+            .homes
+            .iter()
+            .position(|p| self.shows_at(&p.owner, side))?;
         Some(self.pages.homes.remove(ix))
     }
 
@@ -163,23 +172,23 @@ impl Workspace {
     /// Tab or Shift+Tab inside the Home page: on to its next or previous section. `false` when
     /// the page has none left, so the keyboard goes on to the rest of the window.
     pub(super) fn home_tab_section(&self, forward: bool, cx: &mut Context<Self>) -> bool {
-        self.home_here()
+        self.home_at(self.focused)
             .is_some_and(|p| p.view.update(cx, |home, cx| home.tab_section(forward, cx)))
     }
 
     /// Tab or Shift+Tab brings the keyboard to the Home page: its first or last section.
     pub(super) fn home_enter(&self, forward: bool, cx: &mut Context<Self>) {
-        if let Some(p) = self.home_here() {
+        if let Some(p) = self.home_at(self.focused) {
             p.view.update(cx, |home, cx| home.enter(forward, cx));
         }
     }
 
-    /// The Home page the active tab shows, as the search box's interface sees it.
+    /// The Home page the focused pane's active tab shows, as the search box's interface sees it.
     pub(super) fn home_filter_page<'a>(
         &'a self,
         cx: &'a App,
     ) -> Option<&'a dyn crate::page_filter::FilterPage> {
-        let page = self.home_here()?;
+        let page = self.home_at(self.focused)?;
         Some(page.view.read(cx) as &dyn crate::page_filter::FilterPage)
     }
 
@@ -194,7 +203,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.take_home_here().is_none() {
+        if self.take_home_at(self.focused).is_none() {
             return;
         }
         self.focus_active(window, cx);
@@ -203,9 +212,10 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn home_focus(&self, cx: &App) -> Option<gpui::FocusHandle> {
+    /// Focus handle of the Home page pane `side` shows, if one covers its list.
+    pub(super) fn home_focus(&self, side: usize, cx: &App) -> Option<gpui::FocusHandle> {
         use gpui::Focusable as _;
-        self.home_here().map(|p| p.view.focus_handle(cx))
+        self.home_at(side).map(|p| p.view.focus_handle(cx))
     }
 
     /// Switches to the tab that already has it open, otherwise opens it in a new or the current tab.
@@ -223,7 +233,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.open_home(false, window, cx);
-        if let Some(page) = self.home_here() {
+        if let Some(page) = self.home_at(self.focused) {
             page.view.update(cx, |home, cx| home.pick_drive(drive, cx));
         }
     }
@@ -244,7 +254,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let existing = self
-            .home_here()
+            .home_at(self.focused)
             .or_else(|| self.pages.homes.first())
             .map(|p| p.owner.clone());
         if self.go_to_page(existing.as_ref(), window, cx) {
@@ -312,8 +322,9 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Closes the Home page the focused pane shows, keeping its tab (the sidebar's Back).
     pub(super) fn close_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(page) = self.take_home_here() {
+        if let Some(page) = self.take_home_at(self.focused) {
             self.dismiss_page(&page.owner, window, cx);
         }
     }
@@ -380,7 +391,7 @@ impl Workspace {
         }
         // Home yields and the folder opens in the same tab, even if the tab was created for Home.
         // Back from that folder brings Home back: the history has Home as the place it came from.
-        self.take_home_here();
+        self.take_home_at(self.focused);
         self.focus_active(window, cx);
         let view = self.active_view().clone();
         match event {
@@ -417,7 +428,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.home_open() && self.active_view().entity_id() == source.entity_id() {
+        if self.home_open(self.focused) && self.active_view().entity_id() == source.entity_id() {
             self.run_home_event(&HomeEvent::OpenFolder(path.to_path_buf()), window, cx);
         } else {
             let path = path.to_path_buf();
@@ -457,7 +468,9 @@ impl Workspace {
         if self.active_pinned_elsewhere(&folder, cx) {
             self.open_child_tab((self.focused, self.active_ix()), folder.clone(), true, window, cx);
         } else {
-            let own_tab = self.home_here().is_some_and(|p| p.owner.own_tab());
+            let own_tab = self
+                .home_at(self.focused)
+                .is_some_and(|p| p.owner.own_tab());
             let Some(view) = self
                 .tab_showing(&folder, cx)
                 .filter(|&found| {
@@ -469,7 +482,7 @@ impl Workspace {
             else {
                 return false;
             };
-            if let Some(page) = self.take_home_here() {
+            if let Some(page) = self.take_home_at(self.focused) {
                 self.dismiss_page(&page.owner, window, cx);
             }
             if let Some((side, ix)) = self.locate(&view) {
@@ -484,7 +497,8 @@ impl Workspace {
     }
 
     /// Called before paint: closes each Home once its tab is gone or has navigated elsewhere.
-    /// Also follows drive changes of the one shown (the others catch up when their tab shows).
+    /// Also follows drive changes of each Home shown in its pane column (a Home in a background
+    /// tab catches up when its tab shows again).
     pub(super) fn home_follow_navigation(&mut self, cx: &mut App) {
         if self.pages.homes.is_empty() {
             return;
@@ -501,42 +515,56 @@ impl Workspace {
                 .filter(|p| self.owner_alive(&p.owner, cx))
                 .collect();
         }
-        let Some(page) = self.home_here() else {
-            return;
-        };
-        let places = Arc::clone(&self.active_view().read(cx).places);
         let rename = self
             .sidebar
             .read(cx)
             .place_rename
             .as_ref()
             .map(|r| (r.path.clone(), r.input.clone()));
-        let favorites = sidebar_favorites(&places, cx);
-        // This runs on every frame Home is shown: the settings are lent, not copied.
-        page.view.update(cx, |home, cx| {
-            let settings = &SettingsStore::global(cx).read(cx).settings;
-            home.set_locations(places, &settings.net_places);
-            home.set_favorites(favorites);
-            home.set_names(&settings.place_names, rename);
-        });
+        // Both panes may show a Home at once: sync each from its own tab's places.
+        let shown: Vec<_> = self
+            .pages
+            .homes
+            .iter()
+            .filter(|p| self.shows(&p.owner))
+            .filter_map(|p| self.owner_view(&p.owner).map(|view| (p.view.clone(), view)))
+            .collect();
+        for (page, owner_view) in shown {
+            let places = Arc::clone(&owner_view.read(cx).places);
+            let favorites = sidebar_favorites(&places, cx);
+            // This runs on every frame Home is shown: the settings are lent, not copied.
+            page.update(cx, |home, cx| {
+                let settings = &SettingsStore::global(cx).read(cx).settings;
+                home.set_locations(places, &settings.net_places);
+                home.set_favorites(favorites);
+                home.set_names(&settings.place_names, rename.clone());
+            });
+        }
     }
 
-    /// Gives the Home page shown the custom icons of the favorites that have one (#274), at the
+    /// Gives each Home page shown the custom icons of the favorites that have one (#274), at the
     /// size its cards draw them, asked of the media cache each frame it is drawn (so it keeps
     /// them) as the sidebar's tiles ask for theirs. None while the favorites are hidden.
     pub(super) fn home_sync_favorite_images(&self, window: &Window, cx: &mut Context<Self>) {
-        let Some(page) = self.home_here() else {
-            return;
-        };
-        let places = Arc::clone(&self.active_view().read(cx).places);
-        let favorites = sidebar_favorites(&places, cx);
-        let images = self.home_favorite_images(&favorites, window.scale_factor(), cx);
-        page.view
-            .update(cx, |home, cx| home.set_favorite_images(images, cx));
+        let shown: Vec<_> = self
+            .pages
+            .homes
+            .iter()
+            .filter(|p| self.shows(&p.owner))
+            .filter_map(|p| self.owner_view(&p.owner).map(|view| (p.view.clone(), view)))
+            .collect();
+        for (page, owner_view) in shown {
+            let places = Arc::clone(&owner_view.read(cx).places);
+            let favorites = sidebar_favorites(&places, cx);
+            let images =
+                self.home_favorite_images(&owner_view, &favorites, window.scale_factor(), cx);
+            page.update(cx, |home, cx| home.set_favorite_images(images, cx));
+        }
     }
 
     fn home_favorite_images(
         &self,
+        owner_view: &Entity<crate::explorer::Explorer>,
         favorites: &[Favorite],
         scale: f32,
         cx: &mut Context<Self>,
@@ -547,7 +575,7 @@ impl Workspace {
         {
             return HashMap::new();
         }
-        let media = self.active_view().read(cx).media.clone();
+        let media = owner_view.read(cx).media.clone();
         let px = crate::media::icon_source_px(f32::from(crate::home::card_icon()), scale);
         let keys: Vec<(PathBuf, MediaKey)> = media.update(cx, |m, _| {
             favorites
@@ -566,13 +594,14 @@ impl Workspace {
             .collect()
     }
 
-    /// "Remove from recent files" (#696): the row goes at once, the shortcut after it.
+    /// "Remove from recent files" (#696): the row goes at once, the shortcut after it. Every
+    /// Home shown in either pane updates, as they list the same recents.
     pub(in crate::workspace) fn remove_recent_on_home(
         &self,
         path: &std::path::Path,
         cx: &mut Context<Self>,
     ) {
-        if let Some(page) = self.home_here() {
+        for page in self.pages.homes.iter().filter(|p| self.shows(&p.owner)) {
             page.view
                 .update(cx, |home, cx| home.remove_recent(path, cx));
         }
@@ -593,22 +622,31 @@ impl Workspace {
         path: &std::path::Path,
         cx: &App,
     ) -> Option<(bool, Option<(f32, f32)>)> {
-        Some(self.home_here()?.view.read(cx).card_drag_for_test(path))
+        Some(
+            self.home_at(self.focused)?
+                .view
+                .read(cx)
+                .card_drag_for_test(path),
+        )
     }
 
-    /// Home page for the content area, or `None` when closed.
+    /// Home page for pane `side`'s column, or `None` when its active tab doesn't show it. The
+    /// column already carries the pane's tab strip and the window's title row (with the window
+    /// buttons), so the page keeps only its own header row (title and search box) over its paper;
+    /// fitting that header to half width is stage 5 step 2.
     pub(super) fn render_home_page(
         &self,
+        side: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let page = self.home_here()?;
+        let page = self.home_at(side)?;
         // The search box, where a folder's is (#559).
         let search = page.view.read(cx).search_box();
         // The path bar, where a folder's is (#479): the pane under Home draws it, and gives the
         // keyboard back to the page when done.
-        let focus = self.home_focus(cx)?;
-        let view = self.active_view().clone();
+        let focus = self.home_focus(side, cx)?;
+        let view = self.panes[side].active_view().clone();
         // Tabs in the title bar: no title row of the page's own (the window's has the tabs); the
         // search box ends the path row, after the path box, as in File Explorer.
         let in_title = Self::tabs_in_title(cx);
@@ -639,9 +677,7 @@ impl Workspace {
                 .items_center()
                 .gap(theme::s_2())
                 .pr(theme::s_8())
-                .children(Self::page_lead(cx))
                 .children(middle)
-                .children(Self::page_caption(window, cx))
         });
         Some(
             div()
@@ -652,7 +688,6 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .children(top_bar)
-                .children(self.tab_strip_under_bar(window, cx))
                 .child(
                     div()
                         .relative()

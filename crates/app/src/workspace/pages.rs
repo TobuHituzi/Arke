@@ -202,8 +202,10 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The page the active tab shows, as its search box sees it (`None`: a folder shows, or a
-    /// page without a box: Settings has its own search, What's new none).
+    /// The page the focused pane's active tab shows, as its search box sees it (`None`: a folder
+    /// shows, or a page without a box: Settings has its own search, What's new none). Keyboard
+    /// paths (Ctrl+F and the like) act on the focused pane, so this stays focused-pane based
+    /// while rendering asks per pane (`*_open(side)`).
     pub(super) fn shown_filter_page<'a>(
         &'a self,
         cx: &'a App,
@@ -212,7 +214,8 @@ impl Workspace {
             .or_else(|| self.home_filter_page(cx))
     }
 
-    /// The search box of the page the active tab shows, while the page can be searched.
+    /// The search box of the page the focused pane's active tab shows, while the page can be
+    /// searched.
     pub(super) fn shown_page_search(
         &self,
         cx: &App,
@@ -318,40 +321,60 @@ impl Workspace {
         let _ = self.take_shown_page();
     }
 
-    /// Removes the page the active tab shows and returns its owner (`None` when a folder shows).
+    /// Removes the page the focused pane's active tab shows and returns its owner (`None` when a
+    /// folder shows there). Keyboard paths act on the focused pane, so a page shown in the other
+    /// pane stays up while they run.
     fn take_shown_page(&mut self) -> Option<Owner> {
-        if self.home_open() {
-            self.take_home_here().map(|p| p.owner)
-        } else if self.settings_open() {
+        if self.home_open(self.focused) {
+            self.take_home_at(self.focused).map(|p| p.owner)
+        } else if self.settings_open(self.focused) {
             self.pages.settings.take().map(|p| p.owner)
-        } else if self.recycle_open() {
+        } else if self.recycle_open(self.focused) {
             self.pages.recycle.take().map(|p| p.owner)
-        } else if self.whats_new_open() {
+        } else if self.whats_new_open(self.focused) {
             self.pages.whats_new.take().map(|p| p.owner)
-        } else if self.welcome_open() {
+        } else if self.welcome_open(self.focused) {
             self.pages.welcome.take().map(|p| p.owner)
         } else {
             None
         }
     }
 
-    /// Whether a page covers the active tab.
-    pub(super) fn page_shown(&self) -> bool {
-        self.home_open()
-            || self.settings_open()
-            || self.recycle_open()
-            || self.whats_new_open()
-            || self.welcome_open()
+    /// Whether pane `side`'s active tab shows a page. Rendering asks per pane; keyboard paths
+    /// pass `self.focused`.
+    pub(super) fn page_shown(&self, side: usize) -> bool {
+        self.home_open(side)
+            || self.settings_open(side)
+            || self.recycle_open(side)
+            || self.whats_new_open(side)
+            || self.welcome_open(side)
     }
 
-    /// Whether the page is visible, i.e. the active tab owns it.
+    /// Whether the page is visible in its own pane column, i.e. the owning tab is that pane's
+    /// active tab. The other pane shows (and works on) whatever its tab shows meanwhile.
     pub(super) fn shows(&self, owner: &Owner) -> bool {
-        self.active_view().entity_id() == owner.view
+        self.tab_of(owner)
+            .is_some_and(|(side, ix)| self.panes[side].active == ix)
+    }
+
+    /// Whether the page is visible in pane `side`'s column (see [`Self::shows`]).
+    pub(super) fn shows_at(&self, owner: &Owner, side: usize) -> bool {
+        self.tab_of(owner)
+            .is_some_and(|(own, ix)| own == side && self.panes[side].active == ix)
     }
 
     /// Pane and index of the owning tab, or `None` once it is closed.
     pub(super) fn tab_of(&self, owner: &Owner) -> Option<(usize, usize)> {
         self.locate_id(owner.view)
+    }
+
+    /// The owning tab's list view, or `None` once it is closed.
+    pub(super) fn owner_view(
+        &self,
+        owner: &Owner,
+    ) -> Option<gpui::Entity<crate::explorer::Explorer>> {
+        self.tab_of(owner)
+            .map(|(side, ix)| self.panes[side].tabs[ix].view.clone())
     }
 
     /// The tab `view` was moved to `path` without the user going anywhere (its drive was removed):
@@ -370,22 +393,23 @@ impl Workspace {
             .is_some_and(|t| t.view.read(cx).display_path() == owner.path.as_deref())
     }
 
-    /// Focus handle of the page the active tab shows, if one covers its list.
-    pub(super) fn page_focus(&self, cx: &App) -> Option<gpui::FocusHandle> {
-        if self.settings_open() {
+    /// Focus handle of the page pane `side`'s active tab shows, if one covers its list.
+    /// Keyboard paths ask for the focused pane (`self.focused`).
+    pub(super) fn page_focus(&self, side: usize, cx: &App) -> Option<gpui::FocusHandle> {
+        if self.settings_open(side) {
             return self.pages.settings.as_ref().map(|p| p.focus.clone());
         }
-        if self.recycle_open() {
-            return self.recycle_focus(cx);
+        if self.recycle_open(side) {
+            return self.recycle_focus(side, cx);
         }
-        if self.home_open() {
-            return self.home_focus(cx);
+        if self.home_open(side) {
+            return self.home_focus(side, cx);
         }
-        if self.whats_new_open() {
-            return self.whats_new_focus(cx);
+        if self.whats_new_open(side) {
+            return self.whats_new_focus(side, cx);
         }
-        if self.welcome_open() {
-            return self.welcome_focus(cx);
+        if self.welcome_open(side) {
+            return self.welcome_focus(side, cx);
         }
         None
     }
@@ -521,13 +545,7 @@ impl Workspace {
         let view = self.active_view();
         let page = self
             .page_title(view.entity_id())
-            .filter(|_| {
-                self.home_open()
-                    || self.settings_open()
-                    || self.recycle_open()
-                    || self.whats_new_open()
-                    || self.welcome_open()
-            })
+            .filter(|_| self.page_shown(self.focused))
             .map(|(title, _)| title);
         if let Some(page) = page {
             return format!("{page} - Arke");

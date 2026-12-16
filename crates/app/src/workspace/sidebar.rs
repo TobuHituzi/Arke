@@ -965,11 +965,13 @@ impl Workspace {
             layout: Rc::clone(&self.tab_layout),
         };
         SidebarProps {
-            home_open: self.home_open(),
-            recycle_open: self.recycle_open(),
-            settings_open: self.settings_open(),
-            whats_new_open: self.whats_new_open(),
-            welcome_open: self.welcome_open(),
+            // The sidebar follows the focused pane (its "here" mark, its Back button), so its
+            // page flags are the focused pane's, even while the other pane shows a page too.
+            home_open: self.home_open(self.focused),
+            recycle_open: self.recycle_open(self.focused),
+            settings_open: self.settings_open(self.focused),
+            whats_new_open: self.whats_new_open(self.focused),
+            welcome_open: self.welcome_open(self.focused),
             view: Some(self.active_view().clone()),
             nav_tips: (self.nav_tip(true, cx), self.nav_tip(false, cx)),
             workspace_name: self.shown_workspace_name(cx),

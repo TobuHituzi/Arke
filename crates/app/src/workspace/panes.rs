@@ -180,7 +180,7 @@ impl Workspace {
 
     /// The title row (search box, window buttons) over the panes. The focused pane draws it,
     /// with its own search box; it spans both panes, so focusing a pane doesn't move it.
-    pub(super) fn render_panes(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_panes(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let title_row = (!Self::tabs_in_title(cx)).then(|| {
             let view = self.active_view().clone();
             let title = self.title_layout.clone();
@@ -210,7 +210,7 @@ impl Workspace {
 
     /// Both panes side by side at `self.ratio`, each with its own strip, the divider between
     /// them, and the shared preview (the focused pane's) at the right end.
-    fn render_pane_area(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_pane_area(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let gap = theme::paper_gap();
         let shared = self.shared_preview.and_then(|shared| {
             let host = self.active_view().clone();
@@ -238,18 +238,43 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// One pane's column: its tab strip over its active tab. The left column takes the ratio's
-    /// share of what the shared preview leaves; the right one the rest. Just opened in the
-    /// other pane, its tab slides in from the right as it fades in (`open_in_other_pane`).
-    fn pane_column(&self, side: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    /// What pane `side`'s active tab shows: its page when it owns one (Settings over Recycle
+    /// over Home over What's new over Welcome, as the window used to pick), else its folder
+    /// list. A page therefore lives only inside its owning pane's column, and the other pane
+    /// stays visible and usable beside it; both panes may show different pages at once.
+    fn pane_page(
+        &self,
+        side: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if let Some(page) = self.render_settings_page(side, window, cx) {
+            return Some(page);
+        }
+        if let Some(page) = self.render_recycle_page(side, window, cx) {
+            return Some(page);
+        }
+        if let Some(page) = self.render_home_page(side, window, cx) {
+            return Some(page);
+        }
+        if let Some(page) = self.render_whats_new_page(side, window, cx) {
+            return Some(page);
+        }
+        self.render_welcome_page(side, window, cx)
+    }
+
+    /// One pane's column: its tab strip over what its active tab shows (a page, or its folder
+    /// list). The left column takes the ratio's share of what the shared preview leaves; the
+    /// right one the rest. Just opened in the other pane, its tab slides in from the right as
+    /// it fades in (`open_in_other_pane`).
+    fn pane_column(&self, side: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let reserve = self
             .shared_preview
             .map_or(px(0.), crate::explorer::SharedPreview::reserve);
-        let list = div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .child(self.panes[side].active_view().clone());
+        let content = self
+            .pane_page(side, window, cx)
+            .unwrap_or_else(|| self.panes[side].active_view().clone().into_any_element());
+        let list = div().flex_1().min_h_0().w_full().child(content);
         let list = if side == 1
             && self.split_cue.0 == Some(self.panes[side].active_view().entity_id())
         {
