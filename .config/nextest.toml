@@ -53,3 +53,9 @@ slow-timeout = { period = "30s", terminate-after = 3 }
 [[profile.default.overrides]]
 filter = 'test(=tests::settings_search::every_page_is_searched)'
 slow-timeout = { period = "30s", terminate-after = 3 }
+
+# The sort flyout keyboard walk reads the whole window's accessibility tree at every step;
+# with both panes drawn that tree is twice the size, and the walk takes ~1 min alone.
+[[profile.default.overrides]]
+filter = 'test(=tests::keyboard_reach::sort_flyout_by_keyboard)'
+slow-timeout = { period = "30s", terminate-after = 6 }
