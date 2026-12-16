@@ -170,46 +170,70 @@ impl Workspace {
         crate::api::publish(
             window.window_handle().window_id().as_u64(),
             hwnd,
+            self.focused,
             self.panes[self.focused].active,
-            &self.api_tabs(cx),
+            &self.api_input(cx),
         );
     }
 
     /// Tests: the integration API's picture of this window.
     #[cfg(test)]
     pub(crate) fn api_state_for_test(&self, cx: &App) -> crate::api::WindowState {
-        crate::api::window_state(0, self.panes[self.focused].active, &self.api_tabs(cx))
+        crate::api::window_state(
+            0,
+            self.focused,
+            self.panes[self.focused].active,
+            &self.api_input(cx),
+        )
     }
 
     /// Tests: publishes this window's state as window `id` with HWND `hwnd`; whether it was
     /// built again (see [`crate::api::publish`]).
     #[cfg(test)]
     pub(crate) fn api_publish_for_test(&self, id: u64, hwnd: isize, cx: &App) -> bool {
-        crate::api::publish(id, hwnd, self.panes[self.focused].active, &self.api_tabs(cx))
+        crate::api::publish(
+            id,
+            hwnd,
+            self.focused,
+            self.panes[self.focused].active,
+            &self.api_input(cx),
+        )
     }
 
-    /// What the integration API reads from each tab. Stage 1 compat shim: the focused pane's
-    /// tabs, each with its single pane (the additive `panes` form lands with stage 6).
-    fn api_tabs<'a>(&'a self, cx: &'a App) -> Vec<crate::api::TabInput<'a>> {
-        use crate::api::{Page, PaneInput, TabInput};
+    /// What the integration API reads from this window: `panes` (both panes, all their tabs)
+    /// plus the compat `tabs` shim (the focused pane's tabs, each with its single pane, so
+    /// exactly one tab and one pane are `active` there as before).
+    fn api_input<'a>(&'a self, cx: &'a App) -> crate::api::WindowInput<'a> {
+        use crate::api::{Page, PaneGroupInput, PaneInput, TabInput, WindowInput};
         use crate::assets::Icon;
-        self.panes[self.focused]
-            .tabs
-            .iter()
-            .map(|tab| TabInput {
-                active_pane: 0,
-                panes: vec![PaneInput {
-                    explorer: tab.view.read(cx),
-                    page: self
-                        .page_icon(tab.view.entity_id())
-                        .map(|icon| match icon {
-                            Icon::KfHome => Page::Home,
-                            Icon::Trash => Page::RecycleBin,
-                            _ => Page::Other,
-                        }),
-                }],
-            })
-            .collect()
+        let pane_input = |tab: &'a super::Tab| PaneInput {
+            explorer: tab.view.read(cx),
+            page: self
+                .page_icon(tab.view.entity_id())
+                .map(|icon| match icon {
+                    Icon::KfHome => Page::Home,
+                    Icon::Trash => Page::RecycleBin,
+                    _ => Page::Other,
+                }),
+        };
+        WindowInput {
+            tabs: self.panes[self.focused]
+                .tabs
+                .iter()
+                .map(|tab| TabInput {
+                    active_pane: 0,
+                    panes: vec![pane_input(tab)],
+                })
+                .collect(),
+            panes: self
+                .panes
+                .iter()
+                .map(|group| PaneGroupInput {
+                    tabs: group.tabs.iter().map(pane_input).collect(),
+                    active: group.active,
+                })
+                .collect(),
+        }
     }
 
     /// The integration API's `open` (`api.rs`): `path` in the active pane, or in a new tab, with

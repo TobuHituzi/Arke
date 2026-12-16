@@ -402,6 +402,17 @@ fn location_json(location: &Location) -> Value {
 /// The `state` reply: windows front to back, the first being the one used last. Without
 /// `selection` the panes have no `selection` field.
 pub(crate) fn state_json(snapshot: &Snapshot, selection: bool) -> Value {
+    // One pane's JSON (its `active` is its pane's shown tab), with or without its selection.
+    let pane_json = |pane: &PaneState, active: bool| {
+        let mut value = json!({
+            "active": active,
+            "location": location_json(&pane.location),
+        });
+        if selection {
+            value["selection"] = json!(pane.selection);
+        }
+        value
+    };
     let windows: Vec<Value> = snapshot
         .windows
         .iter()
@@ -416,21 +427,32 @@ pub(crate) fn state_json(snapshot: &Snapshot, selection: bool) -> Value {
                         .panes
                         .iter()
                         .enumerate()
-                        .map(|(p, pane)| {
-                            let mut value = json!({
-                                "active": p == tab.active_pane,
-                                "location": location_json(&pane.location),
-                            });
-                            if selection {
-                                value["selection"] = json!(pane.selection);
-                            }
-                            value
-                        })
+                        .map(|(p, pane)| pane_json(pane, p == tab.active_pane))
                         .collect();
                     json!({ "active": t == window.active_tab, "panes": panes })
                 })
                 .collect();
-            json!({ "hwnd": hwnd_text(window.hwnd), "active": w == 0, "tabs": tabs })
+            // Additive v1 extension: both panes with all their tabs (`tabs` above stays the
+            // focused pane's shim, exactly one `active` in each list as before).
+            let panes: Vec<Value> = window
+                .panes
+                .iter()
+                .enumerate()
+                .map(|(side, group)| {
+                    let tabs: Vec<Value> = group
+                        .tabs
+                        .iter()
+                        .enumerate()
+                        .map(|(ix, pane)| pane_json(pane, ix == group.active))
+                        .collect();
+                    json!({
+                        "focused": side == window.focused_pane,
+                        "active": group.active,
+                        "tabs": tabs,
+                    })
+                })
+                .collect();
+            json!({ "hwnd": hwnd_text(window.hwnd), "active": w == 0, "tabs": tabs, "panes": panes })
         })
         .collect();
     json!({ "v": VERSION, "windows": windows })
@@ -755,8 +777,21 @@ pub(crate) struct TabState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct WindowState {
     pub(crate) hwnd: isize,
+    /// Compat shim: the focused pane's tabs, each with its single pane.
     pub(crate) tabs: Vec<TabState>,
     pub(crate) active_tab: usize,
+    /// Both panes with all their tabs (additive in v1: alongside `tabs`).
+    pub(crate) panes: Vec<PaneGroupState>,
+    /// Which pane (0 left, 1 right) is focused.
+    pub(crate) focused_pane: usize,
+}
+
+/// One pane's tabs as the API publishes them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PaneGroupState {
+    pub(crate) tabs: Vec<PaneState>,
+    /// Index of the pane's active tab.
+    pub(crate) active: usize,
 }
 
 /// The windows a reply describes.
@@ -774,6 +809,18 @@ pub(crate) struct PaneInput<'a> {
 pub(crate) struct TabInput<'a> {
     pub(crate) panes: Vec<PaneInput<'a>>,
     pub(crate) active_pane: usize,
+}
+
+/// One pane as a window renders it, for [`publish`]: its tabs and which is active.
+pub(crate) struct PaneGroupInput<'a> {
+    pub(crate) tabs: Vec<PaneInput<'a>>,
+    pub(crate) active: usize,
+}
+
+/// What a window publishes: `tabs` (the focused pane shim) and both `panes`.
+pub(crate) struct WindowInput<'a> {
+    pub(crate) tabs: Vec<TabInput<'a>>,
+    pub(crate) panes: Vec<PaneGroupInput<'a>>,
 }
 
 /// What a pane's state is made from. Every frame compares it with the pane in place
@@ -866,36 +913,70 @@ impl PaneKey {
 struct WindowKey {
     hwnd: isize,
     active_tab: usize,
+    focused_pane: usize,
     tabs: Vec<(usize, Vec<PaneKey>)>,
+    panes: Vec<(usize, Vec<PaneKey>)>,
 }
 
 impl WindowKey {
-    fn of(hwnd: isize, active_tab: usize, tabs: &[TabInput<'_>]) -> Self {
+    fn of(hwnd: isize, focused_pane: usize, active_tab: usize, input: &WindowInput<'_>) -> Self {
+        let keys = |tabs: &[TabInput<'_>]| {
+            tabs.iter()
+                .map(|tab| (tab.active_pane, tab.panes.iter().map(PaneKey::of).collect()))
+                .collect()
+        };
         Self {
             hwnd,
             active_tab,
-            tabs: tabs
+            focused_pane,
+            tabs: keys(&input.tabs),
+            panes: input
+                .panes
                 .iter()
-                .map(|tab| (tab.active_pane, tab.panes.iter().map(PaneKey::of).collect()))
+                .map(|group| {
+                    (
+                        group.active,
+                        group.tabs.iter().map(PaneKey::of).collect(),
+                    )
+                })
                 .collect(),
         }
     }
 
     /// Whether the key taken now would be this one, compared in place.
-    fn matches(&self, hwnd: isize, active_tab: usize, tabs: &[TabInput<'_>]) -> bool {
-        self.hwnd == hwnd
-            && self.active_tab == active_tab
-            && self.tabs.len() == tabs.len()
-            && self
-                .tabs
-                .iter()
-                .zip(tabs)
-                .all(|((active_pane, panes), tab)| {
+    fn matches(
+        &self,
+        hwnd: isize,
+        focused_pane: usize,
+        active_tab: usize,
+        input: &WindowInput<'_>,
+    ) -> bool {
+        let same_tabs = |saved: &[(usize, Vec<PaneKey>)], tabs: &[TabInput<'_>]| {
+            saved.len() == tabs.len()
+                && saved.iter().zip(tabs).all(|((active_pane, panes), tab)| {
                     *active_pane == tab.active_pane
                         && panes.len() == tab.panes.len()
                         && panes
                             .iter()
                             .zip(&tab.panes)
+                            .all(|(key, pane)| key.matches(pane))
+                })
+        };
+        self.hwnd == hwnd
+            && self.active_tab == active_tab
+            && self.focused_pane == focused_pane
+            && same_tabs(&self.tabs, &input.tabs)
+            && self.panes.len() == input.panes.len()
+            && self
+                .panes
+                .iter()
+                .zip(&input.panes)
+                .all(|((active, panes), group)| {
+                    *active == group.active
+                        && panes.len() == group.tabs.len()
+                        && panes
+                            .iter()
+                            .zip(&group.tabs)
                             .all(|(key, pane)| key.matches(pane))
                 })
     }
@@ -1031,37 +1112,55 @@ fn selection_of(pane: &PaneInput<'_>) -> Vec<String> {
 /// Keeps the state of one window fresh; called as it renders. When nothing it is made from
 /// changed (nearly every frame) nothing is built: the last key is compared with the panes in
 /// place. Returns whether the state was built and published again.
-pub(crate) fn publish(window: u64, hwnd: isize, active_tab: usize, tabs: &[TabInput<'_>]) -> bool {
+pub(crate) fn publish(
+    window: u64,
+    hwnd: isize,
+    focused_pane: usize,
+    active_tab: usize,
+    input: &WindowInput<'_>,
+) -> bool {
     let same = WINDOWS
         .lock()
         .get(&window)
-        .is_some_and(|p| p.key.matches(hwnd, active_tab, tabs));
+        .is_some_and(|p| p.key.matches(hwnd, focused_pane, active_tab, input));
     if same {
         return false;
     }
-    let key = WindowKey::of(hwnd, active_tab, tabs);
-    let state = Arc::new(window_state(hwnd, active_tab, tabs));
+    let key = WindowKey::of(hwnd, focused_pane, active_tab, input);
+    let state = Arc::new(window_state(hwnd, focused_pane, active_tab, input));
     WINDOWS.lock().insert(window, Published { key, state });
     true
 }
 
 /// A window's state, selections listed.
-pub(crate) fn window_state(hwnd: isize, active_tab: usize, tabs: &[TabInput<'_>]) -> WindowState {
+pub(crate) fn window_state(
+    hwnd: isize,
+    focused_pane: usize,
+    active_tab: usize,
+    input: &WindowInput<'_>,
+) -> WindowState {
+    let pane_state = |pane: &PaneInput<'_>| PaneState {
+        location: location_of(pane),
+        selection: selection_of(pane),
+    };
     WindowState {
         hwnd,
         active_tab,
-        tabs: tabs
+        focused_pane,
+        tabs: input
+            .tabs
             .iter()
             .map(|tab| TabState {
                 active_pane: tab.active_pane,
-                panes: tab
-                    .panes
-                    .iter()
-                    .map(|pane| PaneState {
-                        location: location_of(pane),
-                        selection: selection_of(pane),
-                    })
-                    .collect(),
+                panes: tab.panes.iter().map(pane_state).collect(),
+            })
+            .collect(),
+        panes: input
+            .panes
+            .iter()
+            .map(|group| PaneGroupState {
+                tabs: group.tabs.iter().map(pane_state).collect(),
+                active: group.active,
             })
             .collect(),
     }
@@ -1431,12 +1530,20 @@ mod tests {
                 hwnd,
                 tabs: vec![TabState {
                     panes: vec![PaneState {
-                        location,
+                        location: location.clone(),
                         selection: Vec::new(),
                     }],
                     active_pane: 0,
                 }],
                 active_tab: 0,
+                panes: vec![PaneGroupState {
+                    tabs: vec![PaneState {
+                        location,
+                        selection: Vec::new(),
+                    }],
+                    active: 0,
+                }],
+                focused_pane: 0,
             })
         };
         let snapshot = Snapshot {

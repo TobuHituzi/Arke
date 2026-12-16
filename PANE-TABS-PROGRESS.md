@@ -125,3 +125,12 @@ after the work (per global /tmp rule); the extracted root is rebuildable from
   `Activated`), so walks continue from the pane in use.
 - `tests/sidebar_keys.rs` stop-order expectations updated for the two-list ring (those tests
   are Windows-only-ignored on this Linux box; `keyboard_reach` runs and passes in full).
+
+### Stage 6 — integration API (done, additive)
+
+- `state` replies now also carry `panes`: both fixed panes, each
+  `{focused, active (index), tabs: [{active, location, selection?}]}`. `tabs` stays exactly
+  as before (the focused pane's tabs flattened to one pane each, exactly one active tab/pane),
+  so existing tools don't break. The publish key covers both panes, so a change in the
+  unfocused pane republishes too. `open` still acts in the focused pane.
+  `docs/integration.md` updated.

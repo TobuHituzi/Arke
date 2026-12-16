@@ -106,7 +106,7 @@ fn state_lists_the_focused_panes_tabs(cx: &mut TestAppContext) {
             cx,
         );
     });
-    // The other pane, on E:\backup (not in the `tabs` compat shim: stage 6 adds `panes`).
+    // The other pane, on E:\backup (in `panes`, not in the `tabs` compat shim).
     let right = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
     right.update(cx, |e, cx| {
         e.navigate(PathBuf::from(r"E:\backup"), NavKind::New, cx);
@@ -145,6 +145,32 @@ fn state_lists_the_focused_panes_tabs(cx: &mut TestAppContext) {
     let single = &tabs[1]["panes"];
     assert_eq!(single.as_array().unwrap().len(), 1);
     assert_eq!(single[0]["location"], json!({ "kind": "folder", "path": r"C:\other" }));
+
+    // Additive `panes`: both panes with all their tabs (here: the other pane included).
+    let panes = &window["panes"];
+    assert_eq!(panes.as_array().unwrap().len(), 2);
+    assert_eq!(panes[0]["focused"], true);
+    assert_eq!(panes[0]["active"], 1, "the second left tab");
+    assert_eq!(panes[1]["focused"], false);
+    assert_eq!(panes[1]["active"], 0);
+    let left_tabs = &panes[0]["tabs"];
+    assert_eq!(one_active(left_tabs), 1);
+    assert_eq!(left_tabs[0]["active"], false);
+    assert_eq!(
+        left_tabs[0]["location"],
+        json!({ "kind": "folder", "path": r"C:\work" })
+    );
+    assert_eq!(
+        left_tabs[0]["selection"],
+        json!([in_work("a.txt"), in_work("c.txt")])
+    );
+    let right_tabs = &panes[1]["tabs"];
+    assert_eq!(one_active(right_tabs), 0);
+    assert_eq!(
+        right_tabs[0]["location"],
+        json!({ "kind": "folder", "path": r"E:\backup" })
+    );
+    assert_eq!(right_tabs[0]["selection"], json!([]));
 }
 
 #[gpui::test]

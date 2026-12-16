@@ -127,11 +127,6 @@ ignored.
               "active": true,
               "location": { "kind": "folder", "path": "D:\\Work" },
               "selection": ["D:\\Work\\report.docx", "D:\\Work\\notes.txt"]
-            },
-            {
-              "active": false,
-              "location": { "kind": "folder", "path": "E:\\Backup" },
-              "selection": []
             }
           ]
         },
@@ -141,14 +136,42 @@ ignored.
             { "active": true, "location": { "kind": "home" }, "selection": [] }
           ]
         }
+      ],
+      "panes": [
+        {
+          "focused": true,
+          "active": 0,
+          "tabs": [
+            {
+              "active": true,
+              "location": { "kind": "folder", "path": "D:\\Work" },
+              "selection": ["D:\\Work\\report.docx", "D:\\Work\\notes.txt"]
+            },
+            { "active": false, "location": { "kind": "home" }, "selection": [] }
+          ]
+        },
+        {
+          "focused": false,
+          "active": 0,
+          "tabs": [
+            {
+              "active": true,
+              "location": { "kind": "folder", "path": "E:\\Backup" },
+              "selection": []
+            }
+          ]
+        }
       ]
     }
   ]
 }
 ```
 
-- The structure is Arke's own: windows, their tabs, and each tab's panes (two in split view).
-- Each level has exactly one `active: true`. `windows` are front to back (Z-order), so the first,
+- The structure is Arke's own: windows, their panes, and each pane's tabs (two panes, side by
+  side, in every window). `tabs` is kept as a compat shim: the focused pane's tabs, each with
+  its one pane (so a tool reading only `tabs` follows the pane the keyboard is in, as before).
+- Each level has exactly one `active: true` (`panes[i].active` is the index of that pane's
+  active tab instead). `windows` are front to back (Z-order), so the first,
   active window is the one used last.
 - `hwnd` is the window's handle in hex, for sending it `WM_COPYDATA` or activating it.
 - `selection` holds full paths (URLs on a server), in list order. In search results it is the
