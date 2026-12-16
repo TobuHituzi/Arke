@@ -692,9 +692,8 @@ fn the_pane_ratio_is_saved_when_the_divider_drag_ends(cx: &mut TestAppContext) {
                 .migrated_ratio()
         })
     };
-    let shown_ratio = |cx: &mut VisualTestContext| {
-        ws.update(cx, |ws, cx| ws.session_snapshot(cx).ratio)
-    };
+    let shown_ratio =
+        |cx: &mut VisualTestContext| ws.update(cx, |ws, cx| ws.session_snapshot(cx).ratio);
     let gutter = cx
         .debug_bounds("pane-gutter")
         .expect("the pane divider is drawn");
@@ -723,5 +722,113 @@ fn the_pane_ratio_is_saved_when_the_divider_drag_ends(cx: &mut TestAppContext) {
         saved_ratio(cx),
         during,
         "the drag's end saved the final ratio"
+    );
+}
+
+/// Stacked orientation: the panes sit top and bottom, the divider is horizontal and drags on
+/// the y axis with the vertical minimum respected, and double-click resets 50/50.
+#[gpui::test]
+fn stacked_panes_drag_the_divider_on_the_y_axis_and_reset(cx: &mut TestAppContext) {
+    use crate::settings::PaneOrientation;
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\left", 2);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\left");
+    let left = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &left, "load", loaded(r"C:\left"));
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|st| st.pane_orientation = PaneOrientation::Vertical, cx);
+            store.mark_loaded(cx);
+        });
+    });
+    cx.simulate_resize(gpui::size(px(1400.), px(800.)));
+    for _ in 0..4 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    let top = cx.debug_bounds("tab-strip-0").expect("top pane strip");
+    let bottom = cx.debug_bounds("tab-strip-1").expect("bottom pane strip");
+    assert!(
+        bottom.top() > top.bottom() - px(1.),
+        "stacked pans: top {top:?}, bottom {bottom:?}"
+    );
+    assert!(
+        (top.left() - bottom.left()).abs() < px(2.),
+        "both panes full width: {top:?} {bottom:?}"
+    );
+    let gutter = cx
+        .debug_bounds("pane-gutter")
+        .expect("the pane divider is drawn");
+    assert!(
+        gutter.size.width > gutter.size.height * 4.,
+        "the divider is horizontal: {gutter:?}"
+    );
+    let shown_ratio =
+        |cx: &mut VisualTestContext| ws.update(cx, |ws, cx| ws.session_snapshot(cx).ratio);
+    assert!((shown_ratio(cx) - 0.5).abs() < 1e-3);
+
+    let at = gutter.center();
+    press(cx, at);
+    cx.run_until_parked();
+    drag_to(cx, at + point(px(0.), px(120.)));
+    cx.run_until_parked();
+    let moved = shown_ratio(cx);
+    assert!(moved > 0.55, "the divider dragged down: {moved}");
+    release(cx, at + point(px(0.), px(120.)));
+    for _ in 0..2 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        cx.update(|_, cx| SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .session
+            .migrated_orientation()),
+        PaneOrientation::Vertical,
+        "the session saved the orientation"
+    );
+    assert_eq!(
+        cx.update(|_, cx| SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .session
+            .migrated_ratio()),
+        moved,
+        "the session saved the vertical ratio"
+    );
+
+    // Dragged far past the bottom: clamped so both panes keep their minimum height.
+    let gutter = cx.debug_bounds("pane-gutter").expect("divider moved");
+    let at = gutter.center();
+    press(cx, at);
+    cx.run_until_parked();
+    drag_to(cx, point(at.x, px(790.)));
+    cx.run_until_parked();
+    let clamped = shown_ratio(cx);
+    let area = f32::from(px(800.) - theme::h_bar());
+    let min = f32::from(px(240.)) / area;
+    assert!(
+        (clamped - (1. - min)).abs() < 0.02,
+        "clamped to the minimum height: {clamped} vs {}",
+        1. - min
+    );
+    release(cx, point(at.x, px(790.)));
+
+    // Double-click resets 50/50.
+    let gutter = cx.debug_bounds("pane-gutter").expect("divider after clamp");
+    let at = gutter.center();
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.run_until_parked();
+    assert!(
+        (shown_ratio(cx) - 0.5).abs() < 1e-3,
+        "double-click resets: {}",
+        shown_ratio(cx)
     );
 }

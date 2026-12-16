@@ -17,7 +17,11 @@ fn restores_last_session_tabs(cx: &mut TestAppContext) {
         crate::explorer::bind_keys(cx);
         crate::workspace::bind_keys(cx);
     });
-    let session = Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
+    let session = Session {
+        panes: Vec::new(),
+        focused_pane: 0,
+        ratio: 0.5,
+        synced: false,
         workspace: None,
         tabs: vec![
             SessionTab {
@@ -47,6 +51,7 @@ fn restores_last_session_tabs(cx: &mut TestAppContext) {
         ],
         active: 1,
         other: serde_json::Map::new(),
+        orientation: crate::settings::PaneOrientation::Horizontal,
     };
     let services = Services {
         fs,
@@ -101,8 +106,16 @@ fn restores_last_session_tabs(cx: &mut TestAppContext) {
             ws.session_snapshot(cx),
             Session {
                 panes: vec![
-                    crate::settings::SessionPaneGroup { tabs: vec![leaf(r"C:\t", true), leaf(r"C:\t\one", false)], active: 1, other: serde_json::Map::new() },
-                    crate::settings::SessionPaneGroup { tabs: vec![leaf(r"C:\t\two", false)], active: 0, other: serde_json::Map::new() },
+                    crate::settings::SessionPaneGroup {
+                        tabs: vec![leaf(r"C:\t", true), leaf(r"C:\t\one", false)],
+                        active: 1,
+                        other: serde_json::Map::new()
+                    },
+                    crate::settings::SessionPaneGroup {
+                        tabs: vec![leaf(r"C:\t\two", false)],
+                        active: 0,
+                        other: serde_json::Map::new()
+                    },
                 ],
                 focused_pane: 0,
                 ratio: 0.3,
@@ -111,6 +124,7 @@ fn restores_last_session_tabs(cx: &mut TestAppContext) {
                 active: 0,
                 workspace: None,
                 other: serde_json::Map::new(),
+                orientation: crate::settings::PaneOrientation::Horizontal,
             },
             "snapshot should match the restored session, migrated"
         );
@@ -131,7 +145,11 @@ fn restores_home_from_the_last_session(cx: &mut TestAppContext) {
         crate::explorer::bind_keys(cx);
         crate::workspace::bind_keys(cx);
     });
-    let session = Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
+    let session = Session {
+        panes: Vec::new(),
+        focused_pane: 0,
+        ratio: 0.5,
+        synced: false,
         workspace: None,
         tabs: vec![SessionTab {
             panes: vec![PathBuf::from(r"C:\t")],
@@ -147,6 +165,7 @@ fn restores_home_from_the_last_session(cx: &mut TestAppContext) {
         }],
         active: 0,
         other: serde_json::Map::new(),
+        orientation: crate::settings::PaneOrientation::Horizontal,
     };
     let services = Services {
         fs,
@@ -186,8 +205,16 @@ fn restores_home_from_the_last_session(cx: &mut TestAppContext) {
         ws.update(cx, |ws, cx| ws.session_snapshot(cx)),
         Session {
             panes: vec![
-                crate::settings::SessionPaneGroup { tabs: vec![leaf(r"C:\t", true)], active: 0, other: serde_json::Map::new() },
-                crate::settings::SessionPaneGroup { tabs: vec![leaf(r"C:\t", false)], active: 0, other: serde_json::Map::new() },
+                crate::settings::SessionPaneGroup {
+                    tabs: vec![leaf(r"C:\t", true)],
+                    active: 0,
+                    other: serde_json::Map::new()
+                },
+                crate::settings::SessionPaneGroup {
+                    tabs: vec![leaf(r"C:\t", false)],
+                    active: 0,
+                    other: serde_json::Map::new()
+                },
             ],
             focused_pane: 0,
             ratio: 0.5,
@@ -196,6 +223,7 @@ fn restores_home_from_the_last_session(cx: &mut TestAppContext) {
             active: 0,
             workspace: None,
             other: serde_json::Map::new(),
+            orientation: crate::settings::PaneOrientation::Horizontal,
         }
     );
     // Back (the mouse button, over the sidebar) shows the folder under it, which the session no
@@ -239,11 +267,16 @@ fn the_cold_start_is_timed_on_the_tab_shown(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\a", 3);
     fs.insert_many(r"C:\b", 4);
-    let session = crate::settings::Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
+    let session = crate::settings::Session {
+        panes: Vec::new(),
+        focused_pane: 0,
+        ratio: 0.5,
+        synced: false,
         workspace: None,
         tabs: vec![saved_tab(r"C:\a", false), saved_tab(r"C:\b", false)],
         active: 1,
         other: serde_json::Map::new(),
+        orientation: crate::settings::PaneOrientation::Horizontal,
     };
     let process_start = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
     let (ws, cx) = cold_window(cx, fs, session, process_start, None);
@@ -268,11 +301,16 @@ fn the_cold_start_is_timed_on_the_tab_shown(cx: &mut TestAppContext) {
 fn a_folder_under_home_is_not_a_cold_start(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\a", 3);
-    let session = crate::settings::Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
+    let session = crate::settings::Session {
+        panes: Vec::new(),
+        focused_pane: 0,
+        ratio: 0.5,
+        synced: false,
         workspace: None,
         tabs: vec![saved_tab(r"C:\a", true)],
         active: 0,
         other: serde_json::Map::new(),
+        orientation: crate::settings::PaneOrientation::Horizontal,
     };
     let process_start = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
     let (ws, cx) = cold_window(cx, fs, session, process_start, None);
@@ -290,11 +328,16 @@ fn a_later_folder_is_not_the_cold_starts_listing(cx: &mut TestAppContext) {
     fs.insert_many(r"C:\a", 3);
     fs.insert_many(r"C:\b", 4);
     fs.hang(r"C:\a");
-    let session = crate::settings::Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
+    let session = crate::settings::Session {
+        panes: Vec::new(),
+        focused_pane: 0,
+        ratio: 0.5,
+        synced: false,
         workspace: None,
         tabs: vec![saved_tab(r"C:\a", false)],
         active: 0,
         other: serde_json::Map::new(),
+        orientation: crate::settings::PaneOrientation::Horizontal,
     };
     let process_start = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
     let (ws, cx) = cold_window(cx, Arc::clone(&fs), session, process_start, None);
@@ -321,11 +364,16 @@ fn a_later_folder_is_not_the_cold_starts_listing(cx: &mut TestAppContext) {
 fn a_window_opened_on_request_is_timed_from_the_request(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\a", 3);
-    let session = crate::settings::Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
+    let session = crate::settings::Session {
+        panes: Vec::new(),
+        focused_pane: 0,
+        ratio: 0.5,
+        synced: false,
         workspace: None,
         tabs: vec![saved_tab(r"C:\a", false)],
         active: 0,
         other: serde_json::Map::new(),
+        orientation: crate::settings::PaneOrientation::Horizontal,
     };
     let hours_ago = Instant::now().checked_sub(Duration::from_hours(2)).unwrap();
     crate::explorer::mark_process_start(hours_ago);
@@ -381,6 +429,7 @@ fn pages_in_both_panes_come_back_together(cx: &mut TestAppContext) {
         tabs: Vec::new(),
         active: 0,
         other: serde_json::Map::new(),
+        orientation: crate::settings::PaneOrientation::Horizontal,
     };
     let process_start = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
     let (ws, cx) = cold_window(cx, fs, session.clone(), process_start, None);
@@ -399,7 +448,10 @@ fn pages_in_both_panes_come_back_together(cx: &mut TestAppContext) {
     // And the session saves back as it came in.
     let snapshot = ws.update(cx, |ws, cx| ws.session_snapshot(cx));
     assert_eq!(snapshot.panes.len(), 2);
-    assert!(snapshot.panes[0].tabs[0].home, "Home saved in the left pane");
+    assert!(
+        snapshot.panes[0].tabs[0].home,
+        "Home saved in the left pane"
+    );
     assert_eq!(
         snapshot.panes[1].tabs[0].page,
         Some(SessionPage::Settings),

@@ -298,26 +298,33 @@ impl SharedPreview {
 }
 
 /// The shared preview of a split tab `content` wide (the window minus the sidebar) in a window
-/// `window` wide. `ratio` is the left pane's share of what the preview leaves and `mins` each
-/// pane's narrowest list ([`list_min`]) and `wants` what shows each pane's columns in full
-/// ([`list_want`]). Like one pane's preview in [`fit`]: it gives up width first, down to
-/// [`preview_min()`], to leave both panes their full columns; then the panes narrow towards
-/// `mins`, and only when even that doesn't fit beside the minimum preview does it hide (`None`).
+/// `window` wide. Side by side, `ratio` is the left pane's share of what the preview leaves;
+/// stacked, both panes take the full width it leaves. `mins` is each pane's narrowest list
+/// ([`list_min`]) and `wants` what shows each pane's columns in full ([`list_want`]). Like one
+/// pane's preview in [`fit`]: it gives up width first, down to [`preview_min()`], to leave both
+/// panes their full columns; then the panes narrow towards `mins`, and only when even that
+/// doesn't fit beside the minimum preview does it hide (`None`).
 pub(crate) fn shared_preview(
     window: Pixels,
     content: Pixels,
+    orientation: crate::settings::PaneOrientation,
     ratio: f32,
     mins: [Pixels; 2],
     wants: [Pixels; 2],
     user: Option<Pixels>,
 ) -> Option<SharedPreview> {
-    let ratio = ratio.clamp(0.05, 0.95);
-    let left = |w: [Pixels; 2]| (w[0] / ratio).max(w[1] / (1. - ratio));
-    let hard = content - shared_gap() - left(mins);
+    let needed = |w: [Pixels; 2]| match orientation {
+        crate::settings::PaneOrientation::Horizontal => {
+            let ratio = ratio.clamp(0.05, 0.95);
+            (w[0] / ratio).max(w[1] / (1. - ratio))
+        }
+        crate::settings::PaneOrientation::Vertical => w[0].max(w[1]),
+    };
+    let hard = content - shared_gap() - needed(mins);
     if hard < preview_min() {
         return None;
     }
-    let room = (content - shared_gap() - left(wants))
+    let room = (content - shared_gap() - needed(wants))
         .max(preview_min())
         .min(hard);
     Some(SharedPreview {
@@ -680,27 +687,75 @@ mod tests {
         let window = crate::theme::scaled_px(1600.);
         let want = preview_width(window, None);
         let roomy = comfy() * 2. + shared_gap() + crate::theme::scaled_px(500.);
-        let wide = shared_preview(window, roomy, 0.5, mins, wants, None).expect("fits");
+        let wide = shared_preview(
+            window,
+            roomy,
+            crate::settings::PaneOrientation::Horizontal,
+            0.5,
+            mins,
+            wants,
+            None,
+        )
+        .expect("fits");
         assert_eq!(wide.width, want);
         assert_eq!(wide.reserve(), want + shared_gap());
         // Both panes' columns are cramped: the preview is at its minimum, the panes still full.
         let cramped = comfy() * 2. + shared_gap() + preview_min() - px(1.);
-        let f = shared_preview(window, cramped, 0.5, mins, wants, None).expect("fits");
+        let f = shared_preview(
+            window,
+            cramped,
+            crate::settings::PaneOrientation::Horizontal,
+            0.5,
+            mins,
+            wants,
+            None,
+        )
+        .expect("fits");
         assert_eq!(f.width, preview_min());
         // Exactly two bare lists, the gap and the minimum preview.
         let tight = bare() * 2. + shared_gap() + preview_min();
-        let f = shared_preview(window, tight, 0.5, mins, wants, None).expect("fits at its minimum");
+        let f = shared_preview(
+            window,
+            tight,
+            crate::settings::PaneOrientation::Horizontal,
+            0.5,
+            mins,
+            wants,
+            None,
+        )
+        .expect("fits at its minimum");
         assert_eq!(f.width, preview_min());
-        assert!(shared_preview(window, tight - px(1.), 0.5, mins, wants, None).is_none());
+        assert!(
+            shared_preview(
+                window,
+                tight - px(1.),
+                crate::settings::PaneOrientation::Horizontal,
+                0.5,
+                mins,
+                wants,
+                None
+            )
+            .is_none()
+        );
         // An uneven divider: the narrower side decides.
         let uneven = comfy() * 3. + shared_gap();
-        let left = shared_preview(window, uneven, 0.4, mins, wants, None).expect("fits");
+        let left = shared_preview(
+            window,
+            uneven,
+            crate::settings::PaneOrientation::Horizontal,
+            0.4,
+            mins,
+            wants,
+            None,
+        )
+        .expect("fits");
         assert_eq!(left.room, uneven - shared_gap() - comfy() / 0.4);
         // A dragged width is kept within what the panes leave.
         let content = comfy() * 2. + shared_gap() + crate::theme::scaled_px(700.);
         let dragged = shared_preview(
             window,
             content,
+            crate::settings::PaneOrientation::Horizontal,
             0.5,
             mins,
             wants,

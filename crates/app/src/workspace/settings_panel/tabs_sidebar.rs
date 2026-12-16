@@ -13,7 +13,7 @@ use rust_i18n::t;
 use super::rows::{card, choice, switch};
 use super::{Page, SettingsPanel};
 use crate::assets::Icon;
-use crate::settings::{LastTabAction, NewTabAction, TabLayout};
+use crate::settings::{LastTabAction, NewTabAction, PaneOrientation, TabLayout};
 
 /// Side or top.
 pub(super) fn tab_layout_options() -> [(TabLayout, Cow<'static, str>); 2] {
@@ -33,6 +33,35 @@ pub(super) fn tab_layout(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyEle
             &tab_layout_options(),
             p.s.tab_layout,
             |st, v| st.tab_layout = v,
+            p.ui,
+        ),
+    )
+}
+
+/// Side by side or stacked.
+pub(super) fn pane_orientation_options() -> [(PaneOrientation, Cow<'static, str>); 2] {
+    [
+        (
+            PaneOrientation::Horizontal,
+            t!("settings.pane_orientation_horizontal"),
+        ),
+        (
+            PaneOrientation::Vertical,
+            t!("settings.pane_orientation_vertical"),
+        ),
+    ]
+}
+
+pub(super) fn pane_orientation(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Split,
+        t!("settings.pane_orientation"),
+        None,
+        choice(
+            "pane-orientation",
+            &pane_orientation_options(),
+            p.s.pane_orientation,
+            |st, v| st.pane_orientation = v,
             p.ui,
         ),
     )

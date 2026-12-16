@@ -164,11 +164,16 @@ fn active_tab(window: gpui::WindowHandle<Workspace>, cx: &mut TestAppContext) ->
 
 fn saved_window(paths: &[&str], place: Option<WindowPlace>) -> SessionWindow {
     SessionWindow {
-        session: Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
+        session: Session {
+            panes: Vec::new(),
+            focused_pane: 0,
+            ratio: 0.5,
+            synced: false,
             workspace: None,
             tabs: paths.iter().map(|path| tab(path)).collect(),
             active: 0,
             other: serde_json::Map::new(),
+            orientation: crate::settings::PaneOrientation::Horizontal,
         },
         place,
     }
@@ -526,7 +531,10 @@ fn every_open_window_is_saved_and_closing_one_drops_only_it(cx: &mut TestAppCont
     let saved = saved_windows(cx);
     assert_eq!(saved.len(), 2, "{saved:?}");
     let tabs = |w: &SessionWindow| -> Vec<PathBuf> {
-        w.session.pane_groups()[0].iter().map(|t| t.path.clone()).collect()
+        w.session.pane_groups()[0]
+            .iter()
+            .map(|t| t.path.clone())
+            .collect()
     };
     let mut all: Vec<Vec<PathBuf>> = saved.iter().map(tabs).collect();
     all.sort();
@@ -550,7 +558,11 @@ fn every_open_window_is_saved_and_closing_one_drops_only_it(cx: &mut TestAppCont
     assert!(workspaces(cx).is_empty());
     assert_eq!(saved_firsts(cx), [p(r"C:\a")]);
     let session = cx.update(|cx| SettingsStore::global(cx).read(cx).settings.session.clone());
-    assert_eq!(session.panes[0].tabs.len(), 2, "the used-last window's left pane");
+    assert_eq!(
+        session.panes[0].tabs.len(),
+        2,
+        "the used-last window's left pane"
+    );
 }
 
 /// "New windows open to: Last tabs" brings back every window of the last session, each with its
@@ -1041,7 +1053,11 @@ fn window_close(cx: &mut TestAppContext) -> usize {
 /// A saved window whose tabs are the given folders, the ones in `pinned` pinned.
 fn saved_window_with_pins(paths: &[&str], pinned: &[&str]) -> SessionWindow {
     SessionWindow {
-        session: Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
+        session: Session {
+            panes: Vec::new(),
+            focused_pane: 0,
+            ratio: 0.5,
+            synced: false,
             workspace: None,
             tabs: paths
                 .iter()
@@ -1052,6 +1068,7 @@ fn saved_window_with_pins(paths: &[&str], pinned: &[&str]) -> SessionWindow {
                 .collect(),
             active: 0,
             other: serde_json::Map::new(),
+            orientation: crate::settings::PaneOrientation::Horizontal,
         },
         place: None,
     }

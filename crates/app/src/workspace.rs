@@ -483,6 +483,10 @@ pub(crate) struct Workspace {
     /// notice.
     _redraw: Vec<Subscription>,
     last_viewport_width: gpui::Pixels,
+    /// The window's height at the last render, for the stacked panes' heights and divider.
+    last_viewport_height: gpui::Pixels,
+    /// How the panes are arranged, read from settings each frame.
+    orientation: crate::settings::PaneOrientation,
     /// What the window's title was last set to: it follows the active tab, so it's kept per
     /// window, not per pane.
     window_title: String,
@@ -514,6 +518,12 @@ pub(crate) struct Workspace {
 }
 
 impl Workspace {
+    /// The pane orientation from settings, read each frame so a change takes effect at once.
+    pub(super) fn settings_orientation(cx: &App) -> crate::settings::PaneOrientation {
+        SettingsStore::try_global(cx)
+            .map_or_default(|store| store.read(cx).settings.pane_orientation)
+    }
+
     /// Rechecks disk space in every tab's sidebar; each tab has its own place list.
     pub(crate) fn refresh_disk_space(&self, cx: &App) {
         for group in &self.panes {
@@ -721,6 +731,8 @@ impl Workspace {
             edit: None,
             _redraw: redraw,
             last_viewport_width: crate::theme::scaled_px(1200.),
+            last_viewport_height: crate::theme::scaled_px(800.),
+            orientation: crate::settings::PaneOrientation::Horizontal,
             window_title: String::new(),
             shared_preview: None,
             content_keys: None,
@@ -900,7 +912,11 @@ fn drag_area_of(id: &'static str, ws: gpui::WeakEntity<Workspace>) -> gpui::Stat
 /// "Edit layout…" at its end, so the editor is reachable from a place that can't be hidden.
 fn strip_drag_area(side: usize, cx: &mut Context<Workspace>) -> gpui::Stateful<gpui::Div> {
     drag_area_opening(
-        if side == 0 { "strip-drag-0" } else { "strip-drag-1" },
+        if side == 0 {
+            "strip-drag-0"
+        } else {
+            "strip-drag-1"
+        },
         cx.entity().downgrade(),
         Workspace::open_strip_menu,
     )

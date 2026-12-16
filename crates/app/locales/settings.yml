@@ -1624,6 +1624,42 @@ settings.tabs_top:
   fr: "Haut"
   ko: "위쪽"
   th: "ด้านบน"
+settings.pane_orientation:
+  en: Pane orientation
+  zh-TW: 窗格方向
+  zh-CN: 窗格方向
+  de: Ausrichtung der Bereiche
+  es: Orientación de los paneles
+  pt-BR: Orientação dos painéis
+  ja: ペインの配置
+  ru: "Ориентация панелей"
+  fr: "Orientation des volets"
+  ko: "창 분할 방향"
+  th: "การจัดแนวบานหน้าต่าง"
+settings.pane_orientation_horizontal:
+  en: Side by side
+  zh-TW: 左右並排
+  zh-CN: 左右并排
+  de: Nebeneinander
+  es: Lado a lado
+  pt-BR: Lado a lado
+  ja: 左右に並べる
+  ru: "Рядом"
+  fr: "Côte à côte"
+  ko: "좌우 배치"
+  th: "เคียงข้างกัน"
+settings.pane_orientation_vertical:
+  en: Top and bottom
+  zh-TW: 上下排列
+  zh-CN: 上下排列
+  de: Untereinander
+  es: Arriba y abajo
+  pt-BR: Acima e abaixo
+  ja: 上下に並べる
+  ru: "Сверху и снизу"
+  fr: "Haut et bas"
+  ko: "상하 배치"
+  th: "บนและล่าง"
 settings.one_tab_per_folder:
   en: One tab per folder
   zh-TW: 每個資料夾只開一個分頁

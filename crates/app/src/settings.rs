@@ -211,6 +211,17 @@ pub(crate) enum TabStripPlace {
     TitleBar,
 }
 
+/// How the window's two panes are arranged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PaneOrientation {
+    /// Side by side, left and right.
+    #[default]
+    Horizontal,
+    /// Stacked, top and bottom.
+    Vertical,
+}
+
 /// What Ctrl+T and the New tab buttons do (#90).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -465,6 +476,10 @@ pub(crate) const fn is_half(f: &f32) -> bool {
     *f == 0.5
 }
 
+pub(crate) const fn is_horizontal(o: &PaneOrientation) -> bool {
+    matches!(o, PaneOrientation::Horizontal)
+}
+
 /// The pre-v2 tab list as two pane groups (see [`Session::pane_groups`]).
 pub(crate) fn migrated_groups(tabs: &[SessionTab]) -> [Vec<SessionTabV2>; 2] {
     let leaf = |tab: &SessionTab, side: usize| -> Option<SessionTabV2> {
@@ -473,7 +488,10 @@ pub(crate) fn migrated_groups(tabs: &[SessionTab]) -> [Vec<SessionTabV2>; 2] {
         Some(SessionTabV2 {
             path,
             pinned: first_side && tab.pinned,
-            name: first_side.then(|| tab.name.clone()).flatten().filter(|_| tab.pinned),
+            name: first_side
+                .then(|| tab.name.clone())
+                .flatten()
+                .filter(|_| tab.pinned),
             home: first_side && tab.home,
             page: first_side.then_some(tab.page).flatten(),
             expanded: tab.expanded.get(side).cloned().unwrap_or_default(),
@@ -558,9 +576,12 @@ pub(crate) struct Session {
     /// V2: which pane had the keyboard (0 left, 1 right).
     #[serde(skip_serializing_if = "is_zero")]
     pub(crate) focused_pane: usize,
-    /// V2: the divider's width fraction for the left pane.
+    /// V2: the divider's fraction along the split axis for the first pane.
     #[serde(default = "half", skip_serializing_if = "is_half")]
     pub(crate) ratio: f32,
+    /// V2: how the two panes were arranged. Older files without it are left/right.
+    #[serde(default, skip_serializing_if = "is_horizontal")]
+    pub(crate) orientation: PaneOrientation,
     /// V2: synchronized browsing was on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) synced: bool,
@@ -627,9 +648,7 @@ impl SessionWindow {
                 let theirs = old.session.pane_groups_ref();
                 (0..2).any(|side| {
                     mine.side(side).iter().any(|tab| {
-                        (0..2).any(|other| {
-                            theirs.side(other).iter().any(|t| t.path == tab.path)
-                        })
+                        (0..2).any(|other| theirs.side(other).iter().any(|t| t.path == tab.path))
                     })
                 })
             };
@@ -734,6 +753,15 @@ impl Session {
         }
     }
 
+    /// The migrated pane orientation: the v2 file's, or left/right for older ones.
+    pub(crate) fn migrated_orientation(&self) -> PaneOrientation {
+        if self.is_v2() {
+            self.orientation
+        } else {
+            PaneOrientation::Horizontal
+        }
+    }
+
     /// The migrated synchronized-browsing flag: the old active tab's.
     pub(crate) fn migrated_synced(&self) -> bool {
         if self.is_v2() {
@@ -745,10 +773,7 @@ impl Session {
 
     /// `shown`'s tab indices per migrated group. Pre-v2, an old tab's index lands in the left
     /// group at its place among the kept tabs, and in the right group too when it was split.
-    pub(crate) fn migrated_workspace_indices(
-        &self,
-        shown: &SessionWorkspace,
-    ) -> [Vec<usize>; 2] {
+    pub(crate) fn migrated_workspace_indices(&self, shown: &SessionWorkspace) -> [Vec<usize>; 2] {
         if self.is_v2() {
             let mut out: [Vec<usize>; 2] = [Vec::new(), Vec::new()];
             for (side, group) in shown.panes.iter().take(2).enumerate() {
@@ -1192,6 +1217,8 @@ pub(crate) struct Settings {
     pub(crate) tab_layout: TabLayout,
     /// Where the tab strip is drawn with the tabs on top (layout edit mode).
     pub(crate) tab_strip_place: TabStripPlace,
+    /// How the two panes are arranged: side by side or stacked.
+    pub(crate) pane_orientation: PaneOrientation,
     /// Opening a folder in a new tab switches to a tab already showing it instead.
     pub(crate) one_tab_per_folder: bool,
     /// What Ctrl+T does (#90).
@@ -1552,6 +1579,7 @@ impl Default for Settings {
             recent: Vec::new(),
             tab_layout: TabLayout::default(),
             tab_strip_place: TabStripPlace::default(),
+            pane_orientation: PaneOrientation::default(),
             one_tab_per_folder: true,
             new_tab: NewTabAction::default(),
             last_tab: LastTabAction::default(),
@@ -2706,6 +2734,7 @@ impl Settings {
         Session {
             panes: vec![group(0), group(1)],
             workspace: None,
+            orientation: self.pane_orientation,
             ..Session::default()
         }
     }
@@ -3102,11 +3131,16 @@ mod tests {
             other: serde_json::Map::new(),
         };
         let window = |path: &str| SessionWindow {
-            session: Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
+            session: Session {
+                panes: Vec::new(),
+                focused_pane: 0,
+                ratio: 0.5,
+                synced: false,
                 tabs: vec![tab(path)],
                 active: 0,
                 workspace: None,
                 other: serde_json::Map::new(),
+                orientation: crate::settings::PaneOrientation::Horizontal,
             },
             place: None,
         };
@@ -4010,7 +4044,11 @@ mod tests {
                 ..ColumnWidths::default()
             },
             session_windows: vec![SessionWindow {
-                session: Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
+                session: Session {
+                    panes: Vec::new(),
+                    focused_pane: 0,
+                    ratio: 0.5,
+                    synced: false,
                     tabs: vec![SessionTab {
                         panes: vec![PathBuf::from(r"C:\a")],
                         active_pane: 0,
@@ -4026,6 +4064,7 @@ mod tests {
                     active: 0,
                     workspace: None,
                     other: serde_json::Map::new(),
+                    orientation: crate::settings::PaneOrientation::Horizontal,
                 },
                 place: None,
             }],
@@ -4169,7 +4208,11 @@ mod tests {
             maximized: true,
             other: serde_json::Map::new(),
         };
-        let session = Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
+        let session = Session {
+            panes: Vec::new(),
+            focused_pane: 0,
+            ratio: 0.5,
+            synced: false,
             tabs: vec![SessionTab {
                 panes: vec![PathBuf::from(r"D:\projects"), PathBuf::from(r"D:\notes")],
                 active_pane: 1,
@@ -4183,12 +4226,14 @@ mod tests {
                 other: serde_json::Map::new(),
             }],
             active: 0,
-            workspace: Some(SessionWorkspace { panes: Vec::new(),
+            workspace: Some(SessionWorkspace {
+                panes: Vec::new(),
                 name: "Work".to_owned(),
                 tabs: vec![0],
                 other: serde_json::Map::new(),
             }),
             other: serde_json::Map::new(),
+            orientation: crate::settings::PaneOrientation::Horizontal,
         };
         let settings = Settings {
             show_hidden: true,
@@ -4427,7 +4472,11 @@ mod tests {
             maximized: true,
             other: serde_json::Map::new(),
         };
-        let session = Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
+        let session = Session {
+            panes: Vec::new(),
+            focused_pane: 0,
+            ratio: 0.5,
+            synced: false,
             tabs: vec![SessionTab {
                 panes: vec![p(r"D:\projects"), p(r"D:\notes")],
                 active_pane: 1,
@@ -4443,6 +4492,7 @@ mod tests {
             active: 0,
             workspace: None,
             other: serde_json::Map::new(),
+            orientation: crate::settings::PaneOrientation::Horizontal,
         };
         let v0_11 = Settings {
             material: Material::Acrylic,
@@ -4767,5 +4817,47 @@ mod tests {
             serde_json::json!([1, 2])
         );
         assert_eq!(settings.remote_places[1].other["label"], "A");
+    }
+
+    /// The pane orientation setting is saved, and an old session without it is left/right.
+    #[test]
+    fn pane_orientation_round_trips_and_old_sessions_default_horizontal() {
+        let path = Path::new("settings.json");
+        let old = parse_settings(b"{}", path).unwrap();
+        assert_eq!(old.pane_orientation, PaneOrientation::Horizontal);
+        let vertical = parse_settings(br#"{"pane_orientation":"vertical"}"#, path).unwrap();
+        assert_eq!(vertical.pane_orientation, PaneOrientation::Vertical);
+        let round = parse_settings(&serde_json::to_vec(&vertical).unwrap(), path).unwrap();
+        assert_eq!(round.pane_orientation, PaneOrientation::Vertical);
+        let unknown = parse_settings(br#"{"pane_orientation":"diagonal"}"#, path).unwrap();
+        assert_eq!(unknown.pane_orientation, PaneOrientation::Horizontal);
+
+        let old_session: Session = from(serde_json::json!({
+            "panes": [
+                {"tabs": [{"path": "C:\\a"}], "active": 0},
+                {"tabs": [{"path": "C:\\b"}], "active": 0}
+            ],
+            "ratio": 0.4
+        }));
+        assert_eq!(old_session.orientation, PaneOrientation::Horizontal);
+        assert_eq!(
+            old_session.migrated_orientation(),
+            PaneOrientation::Horizontal
+        );
+
+        let stacked: Session = from(serde_json::json!({
+            "panes": [
+                {"tabs": [{"path": "C:\\a"}], "active": 0},
+                {"tabs": [{"path": "C:\\b"}], "active": 0}
+            ],
+            "ratio": 0.7,
+            "orientation": "vertical"
+        }));
+        assert_eq!(stacked.migrated_orientation(), PaneOrientation::Vertical);
+        let text = serde_json::to_string(&stacked).unwrap();
+        assert!(text.contains("\"orientation\":\"vertical\""), "{text}");
+        let back: Session = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, stacked);
+        assert_eq!(back.ratio, 0.7);
     }
 }

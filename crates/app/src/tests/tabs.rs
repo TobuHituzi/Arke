@@ -56,7 +56,9 @@ fn split_to(
     other.update(cx, |e, cx| e.navigate(p(right), NavKind::New, cx));
     wait_until(cx, &other, right, loaded(right));
     let other_side = ws.update(cx, |ws, _| 1 - ws.focused_pane());
-    ws.update_in(cx, |ws, window, cx| ws.activate_side(other_side, window, cx));
+    ws.update_in(cx, |ws, window, cx| {
+        ws.activate_side(other_side, window, cx)
+    });
     cx.run_until_parked();
     (left, other)
 }
@@ -276,7 +278,6 @@ fn dragging_a_tab_onto_the_pin_zone_pins_it(cx: &mut TestAppContext) {
         );
     });
 }
-
 
 #[gpui::test]
 fn horizontal_tabs_pin_by_drag_too(cx: &mut TestAppContext) {
@@ -607,7 +608,11 @@ fn the_workspace_name_comes_back_with_the_session(cx: &mut TestAppContext) {
                     let _ = w.save(
                         "Work",
                         vec![
-                            SessionPaneGroup { tabs: vec![leaf(r"C:\p"), leaf(r"C:\r")], active: 0, other: serde_json::Map::new() },
+                            SessionPaneGroup {
+                                tabs: vec![leaf(r"C:\p"), leaf(r"C:\r")],
+                                active: 0,
+                                other: serde_json::Map::new(),
+                            },
                             SessionPaneGroup::default(),
                         ],
                         0,
@@ -619,7 +624,11 @@ fn the_workspace_name_comes_back_with_the_session(cx: &mut TestAppContext) {
             );
         });
     });
-    let session = Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
+    let session = Session {
+        panes: Vec::new(),
+        focused_pane: 0,
+        ratio: 0.5,
+        synced: false,
         tabs: vec![tab(r"C:\p"), tab(r"C:\q"), tab(r"C:\r")],
         active: 0,
         workspace: Some(SessionWorkspace {
@@ -629,6 +638,7 @@ fn the_workspace_name_comes_back_with_the_session(cx: &mut TestAppContext) {
             other: serde_json::Map::new(),
         }),
         other: serde_json::Map::new(),
+        orientation: crate::settings::PaneOrientation::Horizontal,
     };
     let services = Services {
         fs,
@@ -2321,11 +2331,6 @@ fn background_tab_is_current_when_switched_back(cx: &mut TestAppContext) {
     assert_eq!(fs.read_dir_calls(), reads, "no relist needed");
 }
 
-
-
-
-
-
 /// A folder whose name alone is wider than the path bar (a narrow, not maximized window):
 /// the name truncates inside the bar instead of running over the title bar next to it, with
 /// tabs on the left or on top.
@@ -3440,12 +3445,17 @@ fn saved_workspaces_match_pinned_tabs_in_any_spelling(cx: &mut TestAppContext) {
         other: serde_json::Map::new(),
     };
     let tabs = vec![
-        SessionPaneGroup { tabs: vec![tab(r"c:\work\", true), tab(r"C:\x", false)], active: 1, other: serde_json::Map::new() },
+        SessionPaneGroup {
+            tabs: vec![tab(r"c:\work\", true), tab(r"C:\x", false)],
+            active: 1,
+            other: serde_json::Map::new(),
+        },
         SessionPaneGroup::default(),
     ];
     cx.update(|_, cx| {
         WorkspaceStore::global(cx).update(cx, |s, cx| {
-            s.update(|w| w.save("Spelled", tabs, 1, 0.5, false), cx).expect("saved");
+            s.update(|w| w.save("Spelled", tabs, 1, 0.5, false), cx)
+                .expect("saved");
         });
     });
     ws.update_in(cx, |ws, window, cx| {
@@ -3486,7 +3496,12 @@ fn the_other_pane_is_its_own_tab_beside_a_pinned_one(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let right = ws.update(cx, |ws, _| ws.active_view().clone());
     assert_ne!(left.entity_id(), right.entity_id());
-    wait_until(cx, &right, "the other pane starts on videos", loaded(r"C:\home\videos"));
+    wait_until(
+        cx,
+        &right,
+        "the other pane starts on videos",
+        loaded(r"C:\home\videos"),
+    );
 
     // Step by step in the other pane: up, then into a folder that the other tab shows.
     cx.simulate_keystrokes("alt-up");
@@ -3611,11 +3626,16 @@ fn restored_pinned_tabs_are_locked(cx: &mut TestAppContext) {
         expanded: Vec::new(),
         other: serde_json::Map::new(),
     };
-    let session = Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
+    let session = Session {
+        panes: Vec::new(),
+        focused_pane: 0,
+        ratio: 0.5,
+        synced: false,
         workspace: None,
         tabs: vec![tab(r"C:\p", true), tab(r"C:\q", false)],
         active: 0,
         other: serde_json::Map::new(),
+        orientation: crate::settings::PaneOrientation::Horizontal,
     };
     let services = Services {
         fs,
@@ -3894,11 +3914,16 @@ fn session_restore_brings_back_several_home_tabs(cx: &mut TestAppContext) {
         expanded: Vec::new(),
         other: serde_json::Map::new(),
     };
-    let session = Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
+    let session = Session {
+        panes: Vec::new(),
+        focused_pane: 0,
+        ratio: 0.5,
+        synced: false,
         workspace: None,
         tabs: vec![tab(r"C:\p", true), tab(r"C:\q", true), tab(r"C:\r", false)],
         active: 0,
         other: serde_json::Map::new(),
+        orientation: crate::settings::PaneOrientation::Horizontal,
     };
     let services = Services {
         fs,
@@ -3953,7 +3978,11 @@ fn session_restore_brings_back_settings_and_recycle_bin_tabs(cx: &mut TestAppCon
         expanded: Vec::new(),
         other: serde_json::Map::new(),
     };
-    let session = Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
+    let session = Session {
+        panes: Vec::new(),
+        focused_pane: 0,
+        ratio: 0.5,
+        synced: false,
         workspace: None,
         tabs: vec![
             tab(r"C:\p", None),
@@ -3963,6 +3992,7 @@ fn session_restore_brings_back_settings_and_recycle_bin_tabs(cx: &mut TestAppCon
         ],
         active: 1,
         other: serde_json::Map::new(),
+        orientation: crate::settings::PaneOrientation::Horizontal,
     };
     let services = Services {
         fs,
@@ -4494,7 +4524,11 @@ fn tab_reaches_the_other_pane_while_home_is_shown(cx: &mut TestAppContext) {
     cx.run_until_parked();
     open_home(cx, false);
     cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 0, "Home is in the left pane");
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.active_pane()),
+        0,
+        "Home is in the left pane"
+    );
     assert!(
         cx.debug_bounds("home-path-row").is_some(),
         "Home is shown in its column"
@@ -4575,7 +4609,10 @@ fn clicking_a_page_in_the_other_pane_focuses_it(cx: &mut TestAppContext) {
     // The right pane on C:\c, focused; Home stays up in the left.
     split_to(&ws, cx, r"C:\c");
     assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 1);
-    assert!(cx.debug_bounds("home-path-row").is_some(), "Home is still shown");
+    assert!(
+        cx.debug_bounds("home-path-row").is_some(),
+        "Home is still shown"
+    );
 
     // Click the favorite card on the unfocused pane's Home: that pane takes the
     // focus (the page stays up until the card is picked for real).
@@ -4589,7 +4626,10 @@ fn clicking_a_page_in_the_other_pane_focuses_it(cx: &mut TestAppContext) {
         0,
         "the pane that was clicked takes the focus"
     );
-    assert!(cx.debug_bounds("home-path-row").is_some(), "Home is still shown");
+    assert!(
+        cx.debug_bounds("home-path-row").is_some(),
+        "Home is still shown"
+    );
 
     // Picking it for real (a double click, as the click setting has it) opens the
     // favorite in that pane's tab; the right pane is unchanged.

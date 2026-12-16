@@ -31,11 +31,7 @@ impl SessionSave {
 
 impl Workspace {
     /// The Settings or Recycle Bin page tab `(side, ix)` shows, which it comes back as (#598).
-    pub(super) fn tab_page(
-        &self,
-        side: usize,
-        ix: usize,
-    ) -> Option<crate::settings::SessionPage> {
+    pub(super) fn tab_page(&self, side: usize, ix: usize) -> Option<crate::settings::SessionPage> {
         use crate::settings::SessionPage;
         let Some(tab) = self.panes.get(side).and_then(|g| g.tabs.get(ix)) else {
             return None;
@@ -95,9 +91,11 @@ impl Workspace {
                     other: serde_json::Map::new(),
                 });
             }
-            if group.tabs.get(group.active).is_some_and(|t| {
-                t.view.read(cx).display_path().is_none()
-            }) {
+            if group
+                .tabs
+                .get(group.active)
+                .is_some_and(|t| t.view.read(cx).display_path().is_none())
+            {
                 active = tabs.len().saturating_sub(1);
             }
             panes.push(crate::settings::SessionPaneGroup {
@@ -118,6 +116,7 @@ impl Workspace {
             panes,
             focused_pane: self.focused,
             ratio: self.ratio,
+            orientation: Self::settings_orientation(cx),
             synced: self.synced,
             tabs: Vec::new(),
             active: 0,
@@ -165,9 +164,11 @@ impl Workspace {
                 }
                 kept += 1;
             }
-            if group.tabs.get(group.active).is_some_and(|t| {
-                t.view.read(cx).display_path().is_none()
-            }) {
+            if group
+                .tabs
+                .get(group.active)
+                .is_some_and(|t| t.view.read(cx).display_path().is_none())
+            {
                 active = kept.saturating_sub(1);
             }
             if kept != saved_groups.side(side).len() || saved_actives[side] != active {
@@ -194,6 +195,7 @@ impl Workspace {
             // here would run the whole save chain (snapshot, settings clone and notify to
             // every tab) on every mousemove of the drag.
             && (self.dividers.panes || saved.migrated_ratio() == self.ratio)
+            && saved.migrated_orientation() == Self::settings_orientation(cx)
             && saved.migrated_synced() == self.synced
             && saved_workspace == workspace
     }

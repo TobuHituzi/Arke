@@ -111,7 +111,11 @@ fn close_tabs_to_the_right_closes_what_follows(cx: &mut TestAppContext) {
     );
     side_menus::run_tab_menu(cx, 1, &right);
     assert_eq!(shown(&ws, cx), [r"C:\a", r"C:\b"]);
-    assert_eq!(ws.update(cx, |ws, _| ws.active_ix()), 1, "the tab asked stays");
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.active_ix()),
+        1,
+        "the tab asked stays"
+    );
 }
 
 /// The tabs closed to the right are brought back by Ctrl+Shift+T, and the pinned ones after the
@@ -168,7 +172,11 @@ fn close_duplicate_tabs_keeps_the_active_one(cx: &mut TestAppContext) {
     ws.update_in(cx, Workspace::close_duplicate_tabs);
     cx.run_until_parked();
     assert_eq!(shown(&ws, cx), [r"C:\Other", r"c:\work"]);
-    assert_eq!(ws.update(cx, |ws, _| ws.active_ix()), 1, "still the active tab");
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.active_ix()),
+        1,
+        "still the active tab"
+    );
 }
 
 /// A pinned tab is never closed as a duplicate, and an unpinned tab on its folder is.
@@ -274,11 +282,16 @@ fn the_name_is_saved_and_loaded(cx: &mut TestAppContext) {
         expanded: Vec::new(),
         other: serde_json::Map::new(),
     };
-    let session = Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
+    let session = Session {
+        panes: Vec::new(),
+        focused_pane: 0,
+        ratio: 0.5,
+        synced: false,
         workspace: None,
         tabs: vec![tab(r"C:\p", true, Some("Docs")), tab(r"C:\q", false, None)],
         active: 0,
         other: serde_json::Map::new(),
+        orientation: crate::settings::PaneOrientation::Horizontal,
     };
     // Written and read back as a file does.
     let text = serde_json::to_string(&session).expect("a session is written");
@@ -380,4 +393,3 @@ fn tabs_keep_their_widths_while_closing_with_the_mouse(cx: &mut TestAppContext) 
         "fewer tabs share the strip again: {before:?} then {after:?}"
     );
 }
-

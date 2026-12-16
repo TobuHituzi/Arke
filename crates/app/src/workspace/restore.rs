@@ -26,6 +26,7 @@ impl Workspace {
         let ids = self.restore_groups(&groups, true, window, cx);
         self.restore_shown_workspace(shown.as_ref(), &ids, None);
         self.ratio = session.migrated_ratio().clamp(0.2, 0.8);
+        self.restore_orientation(session, cx);
         self.synced = session.migrated_synced();
         let actives = session.group_actives();
         for side in 0..2 {
@@ -36,6 +37,16 @@ impl Workspace {
         self.keep_pins_first();
         self.focus_active(window, cx);
         cx.notify();
+    }
+
+    /// Puts the session's pane orientation back into Settings and this frame's cached value.
+    fn restore_orientation(&mut self, session: &crate::settings::Session, cx: &mut Context<Self>) {
+        let orientation = session.migrated_orientation();
+        let store = SettingsStore::global(cx);
+        store.update(cx, |store, cx| {
+            store.update(|st| st.pane_orientation = orientation, cx);
+        });
+        self.orientation = orientation;
     }
 
     /// Restores the last session's tabs before the tabs open now, which stay in front: the
@@ -77,8 +88,7 @@ impl Workspace {
                 }
                 if let Some((_, indices)) = shown.as_mut() {
                     if indices[side].contains(&ix) {
-                        kept_in_workspace =
-                            self.panes[self.focused].tabs.get(active).map(|t| t.id);
+                        kept_in_workspace = self.panes[self.focused].tabs.get(active).map(|t| t.id);
                     }
                     indices[side].retain(|&t| t != ix);
                     for t in &mut indices[side] {
@@ -92,6 +102,7 @@ impl Workspace {
         }
         let ids = self.restore_groups(&groups, false, window, cx);
         self.restore_shown_workspace(shown.as_ref(), &ids, kept_in_workspace);
+        self.restore_orientation(session, cx);
         self.keep_pins_first();
         if let Some((side, ix)) = self.locate_id(kept) {
             self.focused = side;
@@ -247,7 +258,8 @@ impl Workspace {
         // of the session, and another open window has them already.
         let mut pinned = None;
         if start != crate::settings::StartLocation::LastSession && !other_explorer_windows(cx) {
-            pinned = Some(store.settings.last_pinned_tabs()).filter(|s| s.panes.iter().any(|g| !g.tabs.is_empty()));
+            pinned = Some(store.settings.last_pinned_tabs())
+                .filter(|s| s.panes.iter().any(|g| !g.tabs.is_empty()));
         }
         match start {
             crate::settings::StartLocation::Home => {}

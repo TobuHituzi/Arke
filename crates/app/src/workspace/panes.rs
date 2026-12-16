@@ -9,12 +9,18 @@ use rust_i18n::t;
 
 use super::{DraggedTab, Workspace};
 use crate::explorer::PaneInfo;
+use crate::settings::PaneOrientation;
 use crate::splitter::{DragEnd, Splitter};
 use crate::theme;
 
-/// Minimum width of each side.
+/// Minimum width of each side side by side.
 fn pane_min() -> gpui::Pixels {
     crate::theme::scaled_px(420.)
+}
+
+/// Minimum height of each pane stacked top and bottom.
+fn pane_min_height() -> gpui::Pixels {
+    crate::theme::scaled_px(240.)
 }
 
 impl Workspace {
@@ -126,15 +132,14 @@ impl Workspace {
             && !focused.columns_active()
             && !self.page_shown(self.focused)
         {
-            let mins: [gpui::Pixels; 2] = [0, 1].map(|side| {
-                self.panes[side].active_view().read(cx).bare_list_width()
-            });
-            let wants: [gpui::Pixels; 2] = [0, 1].map(|side| {
-                self.panes[side].active_view().read(cx).comfy_list_width()
-            });
+            let mins: [gpui::Pixels; 2] =
+                [0, 1].map(|side| self.panes[side].active_view().read(cx).bare_list_width());
+            let wants: [gpui::Pixels; 2] =
+                [0, 1].map(|side| self.panes[side].active_view().read(cx).comfy_list_width());
             crate::explorer::shared_preview(
                 self.last_viewport_width,
                 self.panes_width_hint(),
+                self.orientation,
                 self.ratio,
                 mins,
                 wants,
@@ -161,9 +166,17 @@ impl Workspace {
                 syncable: !tab.pinned,
                 comparing: self.compare.is_some(),
                 pair_toggles: side == 1,
-                share: if side == 0 { self.ratio } else { 1. - self.ratio },
+                share: if self.orientation == PaneOrientation::Vertical {
+                    1.
+                } else if side == 0 {
+                    self.ratio
+                } else {
+                    1. - self.ratio
+                },
                 reserve,
-                trailing: shared.is_some() && side == 1,
+                trailing: self.orientation == PaneOrientation::Horizontal
+                    && shared.is_some()
+                    && side == 1,
                 preview_host: (side == self.focused).then_some(shared).flatten(),
             };
             tab.view.update(cx, |e, cx| e.set_pane_info(info, cx));
@@ -171,16 +184,30 @@ impl Workspace {
         self.shared_preview = shared;
     }
 
-    /// The divider between the panes moved: they share what the shared preview leaves at that
-    /// ratio, each keeping at least `pane_min()` so the top bar and columns don't get crushed.
-    fn drag_pane_gutter(&mut self, x: gpui::Pixels, window: &Window, cx: &mut Context<Self>) {
-        let reserve = self
-            .shared_preview
-            .map_or(px(0.), crate::explorer::SharedPreview::reserve);
-        let width = window.viewport_size().width - theme::sidebar_width() - reserve;
-        let ratio = (x - theme::sidebar_width()) / width;
-        let min = (pane_min() / width).min(0.5);
-        let ratio = ratio.clamp(min, 1. - min);
+    /// The divider between the panes moved: they share the space left along the split axis at
+    /// that ratio, each keeping at least its minimum so the top bar and columns don't get crushed.
+    fn drag_pane_gutter(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ratio = if self.orientation == PaneOrientation::Vertical {
+            let top = theme::h_bar();
+            let height = (window.viewport_size().height - top).max(px(1.));
+            let ratio = (position.y - top) / height;
+            let min = (pane_min_height() / height).min(0.5);
+            ratio.clamp(min, 1. - min)
+        } else {
+            let reserve = self
+                .shared_preview
+                .map_or(px(0.), crate::explorer::SharedPreview::reserve);
+            let width =
+                (window.viewport_size().width - theme::sidebar_width() - reserve).max(px(1.));
+            let ratio = (position.x - theme::sidebar_width()) / width;
+            let min = (pane_min() / width).min(0.5);
+            ratio.clamp(min, 1. - min)
+        };
         // The mousemove that does not move the clamped divider changes nothing: notifying
         // would redraw both panes (and re-ask the session check) for the same frame.
         if ratio != self.ratio {
@@ -219,8 +246,9 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// Both panes side by side at `self.ratio`, each with its own strip, the divider between
-    /// them, and the shared preview (the focused pane's) at the right end.
+    /// Both panes at `self.ratio` — side by side, or stacked top and bottom — each with its own
+    /// strip, the divider between them, and the shared preview (the focused pane's) at the right
+    /// end.
     fn render_pane_area(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let gap = theme::paper_gap();
         let shared = self.shared_preview.and_then(|shared| {
@@ -236,13 +264,16 @@ impl Workspace {
                     .child(preview),
             )
         });
-        div()
+        let area = div()
             .relative()
             .flex()
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(self.pane_column(0, window, cx))
+            .when(self.orientation == PaneOrientation::Vertical, |d| {
+                d.flex_col()
+            });
+        area.child(self.pane_column(0, window, cx))
             .child(self.pane_gutter(cx))
             .child(self.pane_column(1, window, cx))
             .children(shared)
@@ -276,13 +307,32 @@ impl Workspace {
 
     /// How wide pane `side`'s column is drawn, from the last painted viewport: the content
     /// right of the sidebar, less what the shared preview reserves, at `self.ratio` for the
-    /// left pane and the rest for the right. Pages drawn in a column size themselves by it
-    /// (Home first; Settings and the messages follow in their own steps).
+    /// left pane and the rest for the right — or the full remaining width for both when
+    /// stacked. Pages drawn in a column size themselves by it (Home first; Settings and the
+    /// messages follow in their own steps).
     pub(super) fn pane_width_hint(&self, side: usize) -> gpui::Pixels {
         let reserve = self
             .shared_preview
             .map_or(px(0.), crate::explorer::SharedPreview::reserve);
-        let total = self.panes_width_hint() - reserve;
+        let total = (self.panes_width_hint() - reserve).max(px(0.));
+        if self.orientation == PaneOrientation::Vertical {
+            total
+        } else if side == 0 {
+            total * self.ratio
+        } else {
+            total * (1. - self.ratio)
+        }
+    }
+
+    /// The pane area's height under the title row, from the last painted viewport.
+    fn pane_area_height(&self) -> gpui::Pixels {
+        (self.last_viewport_height - theme::h_bar()).max(px(0.))
+    }
+
+    /// How tall pane `side`'s column is drawn when the panes are stacked, from the last painted
+    /// viewport: `self.ratio` for the top pane and the rest for the bottom one.
+    pub(super) fn pane_height_hint(&self, side: usize) -> gpui::Pixels {
+        let total = self.pane_area_height();
         if side == 0 {
             total * self.ratio
         } else {
@@ -291,63 +341,109 @@ impl Workspace {
     }
 
     /// One pane's column: its tab strip over what its active tab shows (a page, or its folder
-    /// list). The left column takes the ratio's share of what the shared preview leaves; the
-    /// right one the rest. Just opened in the other pane, its tab slides in from the right as
-    /// it fades in (`open_in_other_pane`).
+    /// list). Side by side, the left column takes the ratio's share of what the shared preview
+    /// leaves and the right one the rest; stacked, the top column takes the ratio's share of the
+    /// height and the bottom one the rest, both the same width. Just opened in the other pane,
+    /// its tab slides in from the right as it fades in (`open_in_other_pane`).
     fn pane_column(&self, side: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let content = self
             .pane_page(side, window, cx)
             .unwrap_or_else(|| self.panes[side].active_view().clone().into_any_element());
         let list = div().flex_1().min_h_0().w_full().child(content);
-        let list = if side == 1
-            && self.split_cue.0 == Some(self.panes[side].active_view().entity_id())
-        {
-            self.split_cue
-                .1
-                .slide(list, window, crate::motion::ease_out, crate::motion::SLIDE_LG, 0.)
-                .into_any_element()
-        } else {
-            list.into_any_element()
-        };
+        let list =
+            if side == 1 && self.split_cue.0 == Some(self.panes[side].active_view().entity_id()) {
+                self.split_cue
+                    .1
+                    .slide(
+                        list,
+                        window,
+                        crate::motion::ease_out,
+                        crate::motion::SLIDE_LG,
+                        0.,
+                    )
+                    .into_any_element()
+            } else {
+                list.into_any_element()
+            };
         let column = div()
             .flex()
             .flex_col()
-            .h_full()
             .min_w_0()
             .children(
-                Self::strip_own_row(cx)
-                    .then(|| self.render_tab_strip(side, false, window, cx)),
+                Self::strip_own_row(cx).then(|| self.render_tab_strip(side, false, window, cx)),
             )
             .child(list);
-        if side == 0 {
+        if self.orientation == PaneOrientation::Vertical {
+            if side == 0 {
+                column
+                    .w(self.pane_width_hint(side))
+                    .h(self.pane_height_hint(side))
+                    .min_h_0()
+                    .flex_none()
+                    .into_any_element()
+            } else {
+                column
+                    .w(self.pane_width_hint(side))
+                    .min_h_0()
+                    .flex_1()
+                    .into_any_element()
+            }
+        } else if side == 0 {
             column
                 .w(self.pane_width_hint(0))
+                .h_full()
                 .flex_none()
                 .into_any_element()
         } else {
-            column.flex_1().into_any_element()
+            column.flex_1().h_full().into_any_element()
         }
     }
 
-    /// The divider between the panes: zero-width, its hit area extending into the gap between
-    /// the two papers, centered on it.
+    /// The divider between the panes: zero-width side by side (or zero-height stacked), its
+    /// hit area extending into the gap between the two papers, centered on it.
     fn pane_gutter(&self, cx: &mut Context<Self>) -> AnyElement {
         let gap = theme::paper_gap();
-        let hit = div()
-            .absolute()
-            .top_0()
-            .bottom(gap)
-            .left(-gap / 2. - theme::s_6())
-            .w(theme::s_12())
-            .flex()
-            .items_center()
-            .justify_center();
-        let pill = div()
-            .w(crate::theme::scaled_px(3.))
-            .h(theme::s_32() + theme::s_8())
-            .rounded(theme::R_FULL)
-            .bg(theme::line_strong());
-        let handle = Splitter::new("pane-gutter", gpui::CursorStyle::ResizeColumn)
+        let vertical = self.orientation == PaneOrientation::Vertical;
+        let hit = if vertical {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(-gap / 2. - theme::s_6())
+                .h(theme::s_12())
+                .flex()
+                .items_center()
+                .justify_center()
+        } else {
+            div()
+                .absolute()
+                .top_0()
+                .bottom(gap)
+                .left(-gap / 2. - theme::s_6())
+                .w(theme::s_12())
+                .flex()
+                .items_center()
+                .justify_center()
+        };
+        let pill = if vertical {
+            div()
+                .h(crate::theme::scaled_px(3.))
+                .w(theme::s_32() + theme::s_8())
+                .rounded(theme::R_FULL)
+                .bg(theme::line_strong())
+        } else {
+            div()
+                .w(crate::theme::scaled_px(3.))
+                .h(theme::s_32() + theme::s_8())
+                .rounded(theme::R_FULL)
+                .bg(theme::line_strong())
+        };
+        let cursor = if vertical {
+            gpui::CursorStyle::ResizeRow
+        } else {
+            gpui::CursorStyle::ResizeColumn
+        };
+        let handle = Splitter::new("pane-gutter", cursor)
             .round(true)
             .dragging(self.dividers.panes)
             .on_start(cx.listener(|this, _: &MouseDownEvent, _, cx| {
@@ -359,7 +455,7 @@ impl Workspace {
                 cx.notify();
             }))
             .on_drag(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
-                this.drag_pane_gutter(e.position.x, window, cx);
+                this.drag_pane_gutter(e.position, window, cx);
             }))
             .on_end(cx.listener(|this, _: &DragEnd, _, cx| {
                 if std::mem::take(&mut this.dividers.panes) {
@@ -367,7 +463,22 @@ impl Workspace {
                 }
             }))
             .render(hit, pill);
-        div().relative().w(px(0.)).h_full().child(handle).into_any_element()
+        if vertical {
+            div()
+                .relative()
+                .w(self.pane_width_hint(0))
+                .h(px(0.))
+                .flex_none()
+                .child(handle)
+                .into_any_element()
+        } else {
+            div()
+                .relative()
+                .w(px(0.))
+                .h_full()
+                .child(handle)
+                .into_any_element()
+        }
     }
 
     /// While dragging a tab over the other pane, that pane's area is a drop zone for moving it
@@ -376,29 +487,48 @@ impl Workspace {
         let (from_side, from_ix) = self.tab_drag.tab?;
         let to_side = 1 - from_side;
         let tab = self.panes[from_side].tabs.get(from_ix)?;
-        let title: String = self
-            .page_title(tab.view.entity_id())
-            .map_or_else(|| tab.view.read(cx).tab_title().to_string(), |(title, _)| title);
+        let title: String = self.page_title(tab.view.entity_id()).map_or_else(
+            || tab.view.read(cx).tab_title().to_string(),
+            |(title, _)| title,
+        );
         let reserve = self
             .shared_preview
             .map_or(px(0.), crate::explorer::SharedPreview::reserve);
         let content_w = self.panes_width_hint();
-        let left_w = (content_w - reserve) * self.ratio;
         let sidebar_w = theme::sidebar_width();
-        let (left, width) = if to_side == 0 {
-            (sidebar_w, left_w)
+        let vertical = self.orientation == PaneOrientation::Vertical;
+        let (left, top, width, height) = if vertical {
+            let width = (content_w - reserve).max(px(0.));
+            let top = Self::top_rows_height(cx)
+                + if to_side == 0 {
+                    px(0.)
+                } else {
+                    self.pane_height_hint(0)
+                };
+            let height =
+                (self.pane_height_hint(to_side) - theme::h_bar() - theme::paper_gap()).max(px(0.));
+            (sidebar_w, top, width, Some(height))
         } else {
-            (sidebar_w + left_w, content_w - reserve - left_w)
+            let left_w = (content_w - reserve) * self.ratio;
+            let (left, width) = if to_side == 0 {
+                (sidebar_w, left_w)
+            } else {
+                (sidebar_w + left_w, content_w - reserve - left_w)
+            };
+            (left, Self::top_rows_height(cx), width, None)
+        };
+        let zone = div()
+            .id(("tab-pane-drop", to_side))
+            .absolute()
+            .top(top)
+            .left(left)
+            .w(width);
+        let zone = match height {
+            Some(height) => zone.h(height),
+            None => zone.bottom(theme::paper_gap()),
         };
         Some(
-            div()
-                .id(("tab-pane-drop", to_side))
-                .absolute()
-                .top(Self::top_rows_height(cx))
-                .bottom(theme::paper_gap())
-                .left(left)
-                .w(width)
-                .flex()
+            zone.flex()
                 .items_center()
                 .justify_center()
                 .rounded(theme::r_paper())

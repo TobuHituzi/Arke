@@ -14,6 +14,7 @@ use super::{
     strip_drag_area, tabmove, tabstrip, update_page,
 };
 use crate::a11y::A11yExt as _;
+use crate::settings::PaneOrientation;
 use crate::theme::{self, UiFont as _};
 
 impl Render for Workspace {
@@ -27,7 +28,10 @@ impl Render for Workspace {
         crate::a11y::sync(window);
         // Only the first frame times the start.
         let start_clock = std::mem::take(&mut self.start_clock);
-        self.last_viewport_width = window.viewport_size().width;
+        let viewport = window.viewport_size();
+        self.last_viewport_width = viewport.width;
+        self.last_viewport_height = viewport.height;
+        self.orientation = Self::settings_orientation(cx);
         self.sync_window_title(window, cx);
         self.publish_api_state(window, cx);
         self.drop_stale_menu();
@@ -118,10 +122,14 @@ impl Render for Workspace {
             .child(self.touch_hold.watch())
             // Under everything else.
             .children(super::grain::frame_layer())
-            .when(
-                self.dividers.panes || self.dividers.sidebar,
-                gpui::Styled::cursor_col_resize,
-            )
+            .when(self.dividers.panes, |d| {
+                if self.orientation == PaneOrientation::Vertical {
+                    d.cursor_row_resize()
+                } else {
+                    d.cursor_col_resize()
+                }
+            })
+            .when(self.dividers.sidebar, gpui::Styled::cursor_col_resize)
             .when(
                 self.sidebar.read(cx).places_divider.is_some(),
                 gpui::Styled::cursor_row_resize,
@@ -278,25 +286,42 @@ impl Render for Workspace {
                     .shared_preview
                     .map_or(px(0.), crate::explorer::SharedPreview::reserve);
                 let content_w = self.panes_width_hint();
-                let left_w = (content_w - reserve) * self.ratio;
-                let (pin_left, pin_w) = if side == 0 {
-                    (
-                        theme::sidebar_width() + theme::s_8(),
-                        left_w - theme::s_16(),
-                    )
-                } else {
-                    (
-                        theme::sidebar_width() + left_w + theme::s_8(),
-                        content_w - reserve - left_w - theme::s_16(),
-                    )
-                };
+                let (pin_left, pin_top, pin_w) =
+                    if self.orientation == PaneOrientation::Vertical {
+                        (
+                            theme::sidebar_width() + theme::s_8(),
+                            rows_h
+                                + if side == 0 {
+                                    px(0.)
+                                } else {
+                                    self.pane_height_hint(0)
+                                }
+                                + theme::s_4(),
+                            content_w - reserve - theme::s_16(),
+                        )
+                    } else {
+                        let left_w = (content_w - reserve) * self.ratio;
+                        if side == 0 {
+                            (
+                                theme::sidebar_width() + theme::s_8(),
+                                rows_h + theme::s_4(),
+                                left_w - theme::s_16(),
+                            )
+                        } else {
+                            (
+                                theme::sidebar_width() + left_w + theme::s_8(),
+                                rows_h + theme::s_4(),
+                                content_w - reserve - left_w - theme::s_16(),
+                            )
+                        }
+                    };
                 d.children(self.pin_drop_zone(cx).map(|zone| {
                     // An opaque card under the accent wash, since it covers the panes (and keeps
                     // the drop from reaching what is under it).
                     div()
                         .occlude()
                         .absolute()
-                        .top(rows_h + theme::s_4())
+                        .top(pin_top)
                         .left(pin_left)
                         .w(pin_w)
                         .rounded(theme::r_8())

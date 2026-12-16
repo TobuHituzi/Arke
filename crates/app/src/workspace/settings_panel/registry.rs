@@ -954,6 +954,26 @@ pub(super) static ROWS: &[Row] = &[
         &s.tab_layout
     ))),
     Row::new(
+        (P::TabsWindows, G::Tabs, 15),
+        "pane-orientation",
+        "settings.pane_orientation",
+        tabs_sidebar::pane_orientation,
+    )
+    .words(&[
+        "horizontal",
+        "vertical",
+        "left",
+        "right",
+        "top",
+        "bottom",
+        "split",
+        "panes",
+    ])
+    .holds(plain!(pane_orientation, |s| label_of(
+        &tabs_sidebar::pane_orientation_options(),
+        &s.pane_orientation
+    ))),
+    Row::new(
         (P::TabsWindows, G::Tabs, 20),
         "one-tab-per-folder",
         "settings.one_tab_per_folder",
