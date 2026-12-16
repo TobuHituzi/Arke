@@ -10,8 +10,9 @@
 //! opens it (whatever the click setting is) and Shift+F10 or the Menu key opens its menu. The card
 //! under the ring is reported to screen readers as the focused item.
 //!
-//! The search box in the title row (Ctrl+F) searches this PC (#559): Home lists places from all
-//! over it, so that is the scope its box names. What is typed there goes on in the tab's own box,
+//! The search box in the page's header row over its pane column (Ctrl+F) searches this PC
+//! (#559): Home lists places from all over it, so that is the scope its box names. What is
+//! typed there goes on in the tab's own box,
 //! with Home giving way to the results (`page_filter.rs`).
 
 use std::cell::{Cell, RefCell};
@@ -510,6 +511,11 @@ pub(crate) struct HomePage {
     /// Where the favorite card under the ring was just moved with the keyboard, as screen
     /// readers are told it ("2 of 6", #836), until the ring moves.
     said: Option<String>,
+    /// How wide the pane column showing the page is, as the workspace last drew it: the
+    /// page's padding and card sizes fit themselves to it (a pane dragged narrow, or a
+    /// small window, squeezes neither off the column). `None` before the workspace first
+    /// draws the page, when the full-width sizes apply.
+    available_w: Option<Pixels>,
 }
 
 impl EventEmitter<HomeEvent> for HomePage {}
@@ -665,6 +671,7 @@ impl HomePage {
             drop_tab: None,
             cards_origin: None,
             said: None,
+            available_w: None,
         };
         this.reload(cx);
         this
@@ -688,6 +695,36 @@ impl HomePage {
     /// list, and a drag resting on a card opens the folder in it.
     pub(crate) fn set_drop_tab(&mut self, tab: crate::spring::Target) {
         self.drop_tab = Some(tab);
+    }
+
+    /// The width of the pane column the page is drawn in, as the workspace drew it last:
+    /// padding and card sizes are fitted to it in `render`. Set every frame the page is
+    /// shown, so dragging the divider or resizing the window refits the page next frame.
+    pub(crate) fn set_available_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        if self.available_w != Some(width) {
+            self.available_w = Some(width);
+            cx.notify();
+        }
+    }
+
+    /// The page's horizontal padding and card sizes for the column it is drawn in: the
+    /// generous padding and full-size cards of a wide column, halved padding and cards
+    /// shrunk to the column (never wider than it) in a narrow one. Wide, this is exactly
+    /// the pre-column page.
+    fn sizes(&self) -> (Pixels, Pixels, Pixels) {
+        let Some(width) = self.available_w else {
+            return (theme::s_32(), quick_w(), place_w());
+        };
+        let pad = if width < crate::theme::scaled_px(560.) {
+            theme::s_16()
+        } else {
+            theme::s_32()
+        };
+        let mut content = (width - pad * 2.).max(px(0.));
+        if content > page_max_w() {
+            content = page_max_w();
+        }
+        (pad, quick_w().min(content), place_w().min(content))
     }
 
     /// Typing in Home's box hands the text on to the tab's search (the workspace does that);
@@ -1139,6 +1176,7 @@ impl HomePage {
         path: &Path,
         label: &str,
         icon: Icon,
+        w: Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let dragged = self.cards.is_lifted(path) && cx.has_active_drag();
@@ -1155,7 +1193,7 @@ impl HomePage {
             .id(SharedString::from(card_id.clone()))
             .relative()
             .a11y_lazy(gpui::Role::Button, || label.to_owned())
-            .w(quick_w())
+            .w(w)
             .h(quick_h())
             .flex()
             .flex_col()
@@ -1229,13 +1267,14 @@ impl HomePage {
         );
         // The cursor says how the card opens, over the hand of what drags to reorder.
         let card = crate::reorder::draggable(card, dragged).cursor(card_cursor());
-        self.quick_cell(ix, card, drag, cx)
+        self.quick_cell(ix, w, card, drag, cx)
     }
 
     /// The cell a favorite card sits in, which is what is dragged to reorder the favorites.
     fn quick_cell(
         &self,
         ix: usize,
+        w: Pixels,
         card: Stateful<Div>,
         drag: DraggedCard,
         cx: &mut Context<Self>,
@@ -1247,7 +1286,7 @@ impl HomePage {
         // (which threw reorders off).
         div()
             .id(("home-quick-cell", ix))
-            .w(quick_w())
+            .w(w)
             .h(quick_h())
             .child(self.cards.item(key.clone(), card.into_any_element()))
             .on_drag(drag, move |card, grab, _, cx| {
@@ -1279,7 +1318,7 @@ impl HomePage {
     }
 
     /// Drive, network location or Recycle Bin card: large icon, name, and for drives a usage bar
-    /// with free space.
+    /// with free space. `w` is the card width for the column (see [`Self::sizes`]).
     fn place_card(
         id: (&'static str, usize),
         selected: bool,
@@ -1287,6 +1326,7 @@ impl HomePage {
         label: CardName,
         detail: Option<String>,
         space: Option<(u64, u64)>,
+        w: Pixels,
         event: HomeEvent,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -1331,7 +1371,7 @@ impl HomePage {
             .a11y_lazy(gpui::Role::Button, || {
                 crate::a11y::item_label(&text, &[detail.as_deref().unwrap_or_default()])
             })
-            .w(place_w())
+            .w(w)
             .h(place_h())
             .px(theme::s_16())
             .flex()
@@ -1765,6 +1805,9 @@ impl Render for HomePage {
             self.reveal.set(true);
         }
         self.spots.borrow_mut().clear();
+        // Padding and card widths for the column this page is drawn in (a full window wide
+        // column keeps the sizes above; a pane column shrinks them to fit, never past it).
+        let (pad, quick_w, place_w) = self.sizes();
         // The recent files, unless Windows' own list is off or Settings hides them (#710 #1021).
         let show_recent = self.show_recent
             && SettingsStore::global(cx)
@@ -1782,7 +1825,7 @@ impl Render for HomePage {
             self.favorites
                 .iter()
                 .enumerate()
-                .map(|(ix, (path, label, icon))| self.quick_card(ix, path, label, *icon, cx))
+                .map(|(ix, (path, label, icon))| self.quick_card(ix, path, label, *icon, quick_w, cx))
                 .collect()
         };
         // Network hidden in the sidebar (#584) hides the block here too, as for Favorites (#539);
@@ -1807,6 +1850,7 @@ impl Render for HomePage {
                     CardName::Text(p.label.clone()),
                     None,
                     space,
+                    place_w,
                     HomeEvent::OpenFolder(p.path.clone()),
                     cx,
                 );
@@ -1834,6 +1878,7 @@ impl Render for HomePage {
                 CardName::Text(t!("recycle.title").into_owned()),
                 None,
                 None,
+                place_w,
                 HomeEvent::OpenRecycle,
                 cx,
             );
@@ -1887,6 +1932,7 @@ impl Render for HomePage {
                     self.card_name(&path, label),
                     detail,
                     None,
+                    place_w,
                     HomeEvent::OpenFolder(path.clone()),
                     cx,
                 );
@@ -1950,7 +1996,7 @@ impl Render for HomePage {
             .child(
                 div()
                     .w_full()
-                    .px(theme::s_32())
+                    .px(pad)
                     // The first section's own top space is enough below the path bar.
                     .pt(theme::s_4())
                     .pb(theme::s_32())

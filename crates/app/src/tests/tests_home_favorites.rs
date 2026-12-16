@@ -558,3 +558,72 @@ fn a_drive_in_use_offers_only_retry_without_a_system_eject(cx: &mut TestAppConte
     });
     assert_eq!(labels, [t!("toast.retry").into_owned()]);
 }
+
+/// Home in a pane column (stage 5 step 2): at a narrow window and a wide one alike, the
+/// favorite and drive cards stay inside the column (wrapping and shrinking to it instead
+/// of running past its right edge), and the other pane is drawn beside it throughout.
+#[gpui::test]
+fn home_cards_fit_the_pane_column(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\w", vec![dir("a"), dir("b")]);
+    fs.insert_dir(p("a"), Vec::new());
+    fs.insert_dir(p("b"), Vec::new());
+    fs.insert_dir(r"E:\", Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    shell.extra_places.lock().push(Place {
+        label: "USB Drive (E:)".into(),
+        path: PathBuf::from(r"E:\"),
+        kind: PlaceKind::Drive {
+            remote: false,
+            space: Some((1, 2)),
+        },
+    });
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\w");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", |v| {
+        loaded(r"C:\w")(v) && v.places.len() > 1
+    });
+    change(cx, |st| st.favorites = Some(vec![p("a"), p("b")]));
+    open_home(cx, false);
+    refresh(cx);
+
+    // Every card's label inside the left column, and the right pane beside it.
+    let check = |cx: &mut VisualTestContext| {
+        let column = cx
+            .debug_bounds("tab-strip-0")
+            .expect("the left pane's strip is drawn");
+        let other = cx
+            .debug_bounds("tab-strip-1")
+            .expect("the right pane's strip is drawn beside Home");
+        assert!(
+            other.left() >= column.right() - px(1.),
+            "the panes sit side by side: {column:?} {other:?}"
+        );
+        for selector in ["home-favorite a", "home-favorite b", "home-card USB Drive (E:)"] {
+            let card = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is drawn"));
+            assert!(
+                card.left() >= column.left() && card.right() <= column.right() + px(1.),
+                "{selector} at {card:?} inside the column {column:?}"
+            );
+        }
+        (column, other)
+    };
+    check(cx);
+
+    // Narrow: the favorites stack one per row rather than running past the column.
+    cx.simulate_resize(size(px(560.), px(600.)));
+    refresh(cx);
+    check(cx);
+    let a = cx.debug_bounds("home-favorite a").expect("card a");
+    let b = cx.debug_bounds("home-favorite b").expect("card b");
+    assert!(b.top() > a.top(), "stacked at narrow width: {a:?} {b:?}");
+
+    // Wide: they sit side by side again, still inside the wider column.
+    cx.simulate_resize(size(px(1600.), px(900.)));
+    refresh(cx);
+    check(cx);
+    let a = cx.debug_bounds("home-favorite a").expect("card a");
+    let b = cx.debug_bounds("home-favorite b").expect("card b");
+    assert_eq!(a.top(), b.top(), "one row at wide width: {a:?} {b:?}");
+}

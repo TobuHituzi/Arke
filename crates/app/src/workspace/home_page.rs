@@ -3,7 +3,7 @@
 //! The page itself is in `home.rs`; this handles open/close, the top bar, and yielding on navigation.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, Subscription, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Entity, Subscription, Window, div, prelude::*, px, svg,
 };
 use rust_i18n::t;
 use std::collections::HashMap;
@@ -632,8 +632,10 @@ impl Workspace {
 
     /// Home page for pane `side`'s column, or `None` when its active tab doesn't show it. The
     /// column already carries the pane's tab strip and the window's title row (with the window
-    /// buttons), so the page keeps only its own header row (title and search box) over its paper;
-    /// fitting that header to half width is stage 5 step 2.
+    /// buttons), so the page keeps only its own header row over its paper: the title, the
+    /// window's drag area and the search box, sized to the column (not to the window's title
+    /// row as before, whose slot would overflow a half-width column). The page itself is told
+    /// the column's width so its padding and cards fit it too (`HomePage::set_available_width`).
     pub(super) fn render_home_page(
         &self,
         side: usize,
@@ -641,6 +643,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let page = self.home_at(side)?;
+        // The width the paper below leaves the page: the column less its right margin.
+        let avail = (self.pane_width_hint(side) - theme::paper_gap()).max(px(0.));
+        page.view
+            .update(cx, |home, cx| home.set_available_width(avail, cx));
         // The search box, where a folder's is (#559).
         let search = page.view.read(cx).search_box();
         // The path bar, where a folder's is (#479): the pane under Home draws it, and gives the
@@ -661,15 +667,20 @@ impl Workspace {
         // favorite taken off, or anything else done from here shows on Home too.
         let toasts = view.update(cx, |e, cx| e.render_toast_stack(cx));
         let top_bar = (!in_title).then(|| {
-            let middle = Self::page_title_middle(
-                t!("home.title").into_owned(),
-                Icon::KfHome,
-                search.map(IntoElement::into_any_element),
-                ["home-drag", "home-drag-end"],
-                &cx.entity().downgrade(),
-                window,
-                cx,
-            );
+            // The title row's search box at rest in this column: its share of the column,
+            // between the folder search's usual bounds, shrinking further only when the
+            // column itself is narrower than that (the drag area gives way first).
+            let search_w =
+                (avail * 0.45).clamp(crate::theme::scaled_px(120.), crate::theme::scaled_px(600.));
+            let search_slot = search.map(|s| {
+                div()
+                    .flex_shrink(1.)
+                    .min_w(theme::h_ctl() * 3.)
+                    .w(search_w)
+                    .child(s)
+                    .into_any_element()
+            });
+            let ws = cx.entity().downgrade();
             div()
                 .h(theme::h_bar())
                 .flex_none()
@@ -677,7 +688,38 @@ impl Workspace {
                 .items_center()
                 .gap(theme::s_2())
                 .pr(theme::s_8())
-                .children(middle)
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(theme::s_8())
+                        .px(theme::s_8())
+                        .child(
+                            svg()
+                                .path(Icon::KfHome.path())
+                                .size(theme::icon())
+                                .text_color(theme::text_muted()),
+                        )
+                        .child(
+                            div()
+                                .font_weight(theme::FW_STRONG)
+                                .child(t!("home.title").into_owned()),
+                        ),
+                )
+                .child(
+                    super::drag_area_of("home-drag", ws.clone())
+                        .flex_1()
+                        .min_w_0()
+                        .h_full(),
+                )
+                .children(search_slot)
+                .child(
+                    super::drag_area_of("home-drag-end", ws)
+                        .flex_none()
+                        .w(theme::s_8())
+                        .h_full(),
+                )
         });
         Some(
             div()

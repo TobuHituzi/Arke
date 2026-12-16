@@ -741,7 +741,20 @@ impl Explorer {
             .pl(theme::s_8())
             .pr(theme::s_12())
             .child(up)
-            .child(div().flex().flex_1().min_w(path_min()).h_full().child(path))
+            // The split pane's minimum, as a folder pane's row has: Home sits in one pane
+            // column now, where the full-width minimum would crowd the path box out.
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(if self.pane.split {
+                        path_min_split()
+                    } else {
+                        path_min()
+                    })
+                    .h_full()
+                    .child(path),
+            )
             .children(search.map(crate::page_filter::title_slot))
             .children(overlays);
         match nav {

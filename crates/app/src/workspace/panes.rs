@@ -263,14 +263,27 @@ impl Workspace {
         self.render_welcome_page(side, window, cx)
     }
 
+    /// How wide pane `side`'s column is drawn, from the last painted viewport: the content
+    /// right of the sidebar, less what the shared preview reserves, at `self.ratio` for the
+    /// left pane and the rest for the right. Pages drawn in a column size themselves by it
+    /// (Home first; Settings and the messages follow in their own steps).
+    pub(super) fn pane_width_hint(&self, side: usize) -> gpui::Pixels {
+        let reserve = self
+            .shared_preview
+            .map_or(px(0.), crate::explorer::SharedPreview::reserve);
+        let total = self.panes_width_hint() - reserve;
+        if side == 0 {
+            total * self.ratio
+        } else {
+            total * (1. - self.ratio)
+        }
+    }
+
     /// One pane's column: its tab strip over what its active tab shows (a page, or its folder
     /// list). The left column takes the ratio's share of what the shared preview leaves; the
     /// right one the rest. Just opened in the other pane, its tab slides in from the right as
     /// it fades in (`open_in_other_pane`).
     fn pane_column(&self, side: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let reserve = self
-            .shared_preview
-            .map_or(px(0.), crate::explorer::SharedPreview::reserve);
         let content = self
             .pane_page(side, window, cx)
             .unwrap_or_else(|| self.panes[side].active_view().clone().into_any_element());
@@ -297,7 +310,7 @@ impl Workspace {
             .child(list);
         if side == 0 {
             column
-                .w((self.panes_width_hint() - reserve) * self.ratio)
+                .w(self.pane_width_hint(0))
                 .flex_none()
                 .into_any_element()
         } else {

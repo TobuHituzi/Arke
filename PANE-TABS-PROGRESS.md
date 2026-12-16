@@ -7,7 +7,8 @@ Base: bed81cd (v0.13.1), branch `pane-tabs`. Design canon:
 Model: `Workspace { panes: [PaneGroup; 2], focused, ratio, synced, compare }`,
 `PaneGroup { tabs: Vec<Tab>, active }`, new `Tab` = old `Pane` + id/pinned/name.
 Fixed 2 panes, always visible (stage 2). Pages render in their owning pane's column
-(stage 5 step 1); their layouts are not yet fitted to half width (steps 2–5).
+(stage 5 step 1); Home's layout is fitted to half width (step 2), the other pages'
+are not yet (steps 3–5).
 Last tab in a pane: closing it replaces it with a home-folder tab in that pane;
 the window only closes when the last tab of *both* panes is closed (existing
 `LastTabAction` then applies). Sidebar vertical tabs, title-bar tabs and
@@ -183,6 +184,33 @@ after the work (per global /tmp rule); the extracted root is rebuildable from
   ring still treats a focused page as the only list stop (both step 5); Settings still
   leaves its blank strip-room row inside the panel (step 3).
 
+### Stage 5 step 2 — Home half-width layout (done)
+
+- The workspace now tells each drawn Home how wide its pane column is
+  (`pane_width_hint(side)` in `panes.rs`, the same width `pane_column` draws at;
+  `HomePage::set_available_width`, set from `render_home_page` every frame, so dragging
+  the divider or resizing refits next frame). HomePage derives its padding and card
+  widths from it (`sizes()`): below a 560px column the side padding halves (32→16) and
+  the quick (132px) and place/drive/network (260px) cards shrink to the content width
+  when the column is narrower than they are — they wrap one per row instead of running
+  past the paper's edge. A wide column (a pane dragged wide, up to the 1000px content
+  cap) is exactly the pre-column page. Recent rows already truncate fluidly.
+- Home's header row no longer uses the window-wide `page_title_middle` slot (whose
+  search inset/width, computed for the window title row, overflowed a column): it is
+  the title, a flexible window-drag area, and the search box at its share of the
+  column (45%, clamped 120–600px, shrinking to the header's minimum). The shared
+  helper stays for Recycle/Settings until their steps. Home's path row in the paper
+  now takes the split pane's path minimum (64px) like a folder pane's row, instead of
+  the full-width 160px.
+- Tests: `cargo check -p arke-app --tests` passes. New test
+  `home_cards_fit_the_pane_column` (tests_home_favorites): at 560px and 1600px windows
+  the favorite and drive cards stay inside the left column (stacked at narrow, one row
+  at wide) with the right pane drawn beside Home throughout. Serial subsets green:
+  tests_home_favorites (8 with the new test), page_filter (6), sidebar_home (1),
+  favorites (30), tabs (53). Full lib suite under cargo-nextest: **1632 passed,
+  17 failed, 565 skipped** — the same 17 Settings/What's New failures as step 1, no new
+  ones; Home is no longer among the broken layouts.
+
 ## Verification (final)
 
 - `cargo check -p arke-app` and `--tests` pass; `cargo build -p arke-app` links (3m44s here,
@@ -200,10 +228,10 @@ after the work (per global /tmp rule); the extracted root is rebuildable from
 
 ## Known gaps / follow-ups
 
-- Stage 5 steps 2–5 not done: Home/Settings/Recycle/What's New/Welcome/Workspaces
+- Stage 5 steps 3–5 not done: Settings/Recycle/What's New/Welcome/Workspaces
   half-width layouts (the 17 nextest failures above), then the F6/focus ring, shared
-  preview while a page is focused, tab drop on a page column, and the page test
-  rewrites. Step 1 (above) put the pages in their pane columns only.
+  preview while a page is focused, tab drop on a page column, and the remaining page
+  test rewrites. Steps 1–2 (above) put the pages in their pane columns and fitted Home.
 - The new access-key letters (`access.copy_to_peer` = Y, `access.move_to_peer` = V) and the
   `tabs.drop_other_pane` sentence are English-chosen in every locale; localize them properly.
 - `ctx.split_on`/`ctx.split_off` strings remain for now-unreachable states.
@@ -215,4 +243,5 @@ after the work (per global /tmp rule); the extracted root is rebuildable from
   `libclang-common-20-dev` for zig's stddef.h, the gpui `-dev` set including
   `libfontconfig-dev`, `libgio-2.0-dev` and `libxkbcommon-x11-dev`, broken `.so`
   symlinks repointed at the system runtimes, `ARKE_UNPORTED=1`) and deleted them again
-  after verification, rebuildable the same way from `apt-get download`.
+  after verification, rebuildable the same way from `apt-get download`. Step 2
+  recreated and re-deleted them the same way.
