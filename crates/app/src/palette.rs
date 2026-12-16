@@ -399,7 +399,7 @@ impl LocationPalette {
                 d.child(hint("Shift+Enter", t!("palette.hint_split").to_string()))
             })
             .child(hint("Esc", t!("palette.hint_close").to_string()))
-            // File search is in the search box at the top right.
+            // File search is in the search box at the top of the sidebar.
             .when(!commands, |d| {
                 d.child(
                     div()

@@ -216,12 +216,9 @@ impl Workspace {
             self.open_in_split(self.focused, path, window, cx);
         } else {
             let at = self.panes[self.focused].tabs.len();
-            if crate::explorer::same_folder(&path, &self.current_dir(cx)) {
-                // "New tab here" asks for a second tab on this folder.
-                self.open_tab(path, at, true, window, cx);
-            } else {
-                self.open_folder_tab(path, at, true, window, cx);
-            }
+            // Picking the current folder, a recent folder or a typed folder all go through the
+            // same one-tab-per-folder check; the current folder's existing tab is reused.
+            self.open_folder_tab(path, at, true, window, cx);
         }
     }
 }

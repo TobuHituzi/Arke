@@ -78,7 +78,8 @@ pub(super) fn layout_row(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEl
     let pane_bar_toggles = pane_bar_items.into_iter().map(|item| {
         let on = !layout::is_hidden(item, p.s);
         let control = switch(item.key(), on, move |st| {
-            layout::set_hidden(st, item, !on);
+            let hidden = layout::is_hidden(item, st);
+            layout::set_hidden(st, item, !hidden);
         });
         sub_row(item.name(), control)
     });

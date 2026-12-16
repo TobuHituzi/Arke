@@ -49,6 +49,22 @@ const fn index_after_move(ix: usize, from: usize, to: usize) -> usize {
     }
 }
 
+/// The index in `tabs` of an existing tab for `path` in the lane it is opening in, when one tab
+/// per folder is on. `tabs` yields `(index, path)`, with `None` for a page covering its folder.
+fn existing_folder_tab(
+    one_tab_per_folder: bool,
+    path: &Path,
+    tabs: impl IntoIterator<Item = (usize, Option<PathBuf>)>,
+) -> Option<usize> {
+    if !one_tab_per_folder {
+        return None;
+    }
+    tabs.into_iter()
+        .filter_map(|(ix, p)| p.map(|p| (ix, p)))
+        .find(|(_, existing)| crate::explorer::same_folder(existing, path))
+        .map(|(ix, _)| ix)
+}
+
 impl Workspace {
     /// Inserts a new tab in the focused pane at `at`. Background tabs do not take focus.
     pub(crate) fn open_tab(
@@ -76,9 +92,10 @@ impl Workspace {
     }
 
     /// "Open in new tab" and the like: with one tab per folder (a setting, on by default), a tab
-    /// already showing `path` comes forward instead of a second one opening. Asked for in the
-    /// background (middle click), that tab stays where it is: a run of middle clicks isn't
-    /// interrupted. Duplicate tab and New tab here always open one ([`Self::open_tab`]).
+    /// already showing `path` in the same pane comes forward instead of a second one opening.
+    /// Asked for in the background (middle click), that tab stays where it is: a run of middle
+    /// clicks isn't interrupted. Duplicate tab and explicit duplicates still open one
+    /// ([`Self::open_tab`]).
     pub(crate) fn open_folder_tab(
         &mut self,
         path: PathBuf,
@@ -90,7 +107,8 @@ impl Workspace {
         self.open_folder_tab_in(self.focused, path, at, activate, window, cx);
     }
 
-    /// [`Self::open_folder_tab`] opening in pane `side` when no tab shows the folder yet.
+    /// [`Self::open_folder_tab`] opening in pane `side` when no tab in that pane shows the folder
+    /// yet.
     pub(super) fn open_folder_tab_in(
         &mut self,
         side: usize,
@@ -100,17 +118,26 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if Self::one_tab_per_folder(cx)
-            && let Some((tab_side, tab_ix)) = self.tab_showing(&path, cx)
-        {
+        if let Some(tab_ix) = self.tab_showing_in(side, &path, cx) {
             if activate {
-                self.activate_in(tab_side, tab_ix, window, cx);
+                self.activate_in(side, tab_ix, window, cx);
             } else {
-                self.flash_tab(tab_side, tab_ix, cx);
+                self.flash_tab(side, tab_ix, cx);
             }
             return;
         }
         self.open_tab_in(side, path, at, activate, window, cx);
+    }
+
+    /// The tab in pane `side` showing `path`, with no page over it, subject to one-tab-per-folder.
+    fn tab_showing_in(&self, side: usize, path: &Path, cx: &App) -> Option<usize> {
+        let tabs = self.panes[side].tabs.iter().enumerate().map(|(ix, tab)| {
+            let path = (self.page_title(tab.view.entity_id()).is_none())
+                .then(|| tab.view.read(cx).display_path().map(std::path::Path::to_path_buf))
+                .flatten();
+            (ix, path)
+        });
+        existing_folder_tab(Self::one_tab_per_folder(cx), path, tabs)
     }
 
     /// Opens `path` in a new tab from the content of tab `opener`: it goes right after that tab,
@@ -830,7 +857,7 @@ impl Workspace {
     pub(super) fn new_tab(&mut self, _: &NewTab, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.current_dir(cx);
         let at = self.panes[self.focused].tabs.len();
-        self.open_tab(path, at, true, window, cx);
+        self.open_folder_tab(path, at, true, window, cx);
     }
 
     /// Ctrl+N: opens another window on this tab's folder. On a page (Home, Settings...) there is
@@ -1054,5 +1081,32 @@ mod tab_order_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::existing_folder_tab;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn duplicate_tab_dedupe_decision() {
+        let a = PathBuf::from("folder/a");
+        let b = PathBuf::from("folder/b");
+        let tabs = || {
+            vec![
+                (0, Some(a.clone())),
+                (1, None), // a page covering its folder is not a duplicate folder tab
+                (2, Some(b.clone())),
+            ]
+        };
+        assert_eq!(existing_folder_tab(true, Path::new("folder/b"), tabs()), Some(2));
+        assert_eq!(existing_folder_tab(true, Path::new("folder/a"), tabs()), Some(0));
+        assert_eq!(existing_folder_tab(true, Path::new("folder/c"), tabs()), None);
+        assert_eq!(
+            existing_folder_tab(false, Path::new("folder/a"), tabs()),
+            None,
+            "with the setting off duplicates are allowed"
+        );
     }
 }

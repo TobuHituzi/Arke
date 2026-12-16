@@ -175,6 +175,32 @@ impl Render for Workspace {
                 this.open_welcome(false, None, window, cx);
             }))
             .on_key_down(cx.listener(Self::on_key_down))
+            // With the sidebar collapsed, Ctrl+F / Ctrl+Shift+F / Ctrl+K expand it first so the
+            // search box is actually drawn and can take the keyboard.
+            .capture_action(cx.listener(
+                |this, _: &crate::explorer::FocusComputerSearch, window, cx| {
+                    if theme::sidebar_collapsed() {
+                        cx.stop_propagation();
+                        this.reveal_search(super::rail::SearchFocus::Computer, window, cx);
+                    }
+                },
+            ))
+            .capture_action(cx.listener(
+                |this, _: &crate::explorer::FocusSearch, window, cx| {
+                    if theme::sidebar_collapsed() {
+                        cx.stop_propagation();
+                        this.reveal_search(super::rail::SearchFocus::Subfolders, window, cx);
+                    }
+                },
+            ))
+            .capture_action(cx.listener(
+                |this, _: &crate::explorer::FocusFilter, window, cx| {
+                    if theme::sidebar_collapsed() {
+                        cx.stop_propagation();
+                        this.reveal_search(super::rail::SearchFocus::Filter, window, cx);
+                    }
+                },
+            ))
             .on_action(cx.listener(|this, a: &crate::explorer::FocusComputerSearch, window, cx| {
                 this.page_key(window, cx, |e, window, cx| e.focus_computer_search(a, window, cx));
             }))

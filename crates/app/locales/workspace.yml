@@ -248,17 +248,17 @@ palette.hint_split:
   ko: "나란히 열기"
   th: "เปิดเคียงข้างกัน"
 palette.find_files_hint:
-  en: "Find files: search box at the top right (Ctrl+F)"
-  zh-TW: 找檔案：右上角的搜尋框（Ctrl+F）
-  zh-CN: 查找文件：右上角的搜索框（Ctrl+F）
-  de: "Dateien suchen: Suchfeld oben rechts (Strg+F)"
-  es: "Buscar archivos: cuadro de búsqueda arriba a la derecha (Ctrl+F)"
-  pt-BR: "Procurar arquivos: caixa de pesquisa no canto superior direito (Ctrl+F)"
-  ja: "ファイルを探す: 右上の検索ボックス (Ctrl+F)"
-  ru: "Поиск файлов: поле поиска вверху справа (Ctrl+F)"
-  fr: "Rechercher des fichiers : zone de recherche en haut à droite (Ctrl+F)"
-  ko: "파일 찾기: 오른쪽 위의 검색 상자 (Ctrl+F)"
-  th: "ค้นหาไฟล์: ช่องค้นหาที่มุมขวาบน (Ctrl+F)"
+  en: "Find files: search box at the top of the sidebar (Ctrl+F)"
+  zh-TW: 找檔案：側邊欄頂部的搜尋框（Ctrl+F）
+  zh-CN: 查找文件：侧边栏顶部的搜索框（Ctrl+F）
+  de: "Dateien suchen: Suchfeld oben in der Seitenleiste (Strg+F)"
+  es: "Buscar archivos: cuadro de búsqueda arriba en la barra lateral (Ctrl+F)"
+  pt-BR: "Procurar arquivos: caixa de pesquisa no topo da barra lateral (Ctrl+F)"
+  ja: "ファイルを探す: サイドバー上部の検索ボックス (Ctrl+F)"
+  ru: "Поиск файлов: поле поиска вверху боковой панели (Ctrl+F)"
+  fr: "Rechercher des fichiers : zone de recherche en haut de la barre latérale (Ctrl+F)"
+  ko: "파일 찾기: 사이드바 상단의 검색 상자 (Ctrl+F)"
+  th: "ค้นหาไฟล์: ช่องค้นหาที่ด้านบนของแถบด้านข้าง (Ctrl+F)"
 palette.hint_close:
   en: Close
   zh-TW: 關閉

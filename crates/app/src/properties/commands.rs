@@ -357,7 +357,7 @@ fn show_in_arke(folder: PathBuf, select: Vec<Arc<str>>, new_tab: bool, cx: &mut 
     };
     let _ = window.update(cx, |workspace, window, cx| {
         if new_tab {
-            workspace.open_tab(folder, usize::MAX, true, window, cx);
+            workspace.open_folder_tab(folder, usize::MAX, true, window, cx);
         } else {
             workspace.open_external(Target::Folder(folder), select, window, cx);
         }

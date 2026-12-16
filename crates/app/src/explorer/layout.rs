@@ -7,7 +7,7 @@
 //! - how wide a split tab's shared preview is ([`shared_preview`]),
 //! - how wide the column view's columns may be dragged ([`parent_room`], [`current_room`]),
 //! - which breadcrumb segments collapse into "…" ([`collapse_crumbs`]),
-//! - how wide the title row's search box is ([`search_width`]).
+//! - how wide the title row's search box is when it lives there ([`search_width`]).
 //!
 //! Details columns work like File Explorer's: laid out left to right from Name, each with its own
 //! width (Name too). What's right of the last column is blank list background; when the columns
@@ -455,7 +455,7 @@ pub(super) fn search_min() -> Pixels {
     crate::theme::scaled_px(120.)
 }
 
-/// What the search box in the title row is doing, which decides its width.
+/// What the search box in the title row would be doing, which decides its width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SearchBox {
     /// Not focused; `text`: it holds a query (or a search runs).
@@ -464,7 +464,8 @@ pub(super) enum SearchBox {
     Typing,
 }
 
-/// Width of the search box in `room` (the title row between its buttons). `rest`: its usual
+/// Width of the search box in `room` (the title row between its buttons, for the layouts
+/// where it still lives there). `rest`: its usual
 /// width. While typing it grows with `content` (what it needs to show the text, its icon, clear
 /// button and scope chip) into the rest of `room`. Zero `room` (not measured yet): the usual
 /// width.

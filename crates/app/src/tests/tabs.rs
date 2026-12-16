@@ -1980,6 +1980,111 @@ fn a_new_window_follows_startup_when_settings_are_already_read(cx: &mut TestAppC
     }
 }
 
+/// The collapsed rail has a search button; clicking it expands the sidebar and puts the keyboard
+/// in the search box so typing searches immediately.
+#[gpui::test]
+fn the_collapsed_rail_search_button_expands_and_focuses_search(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\a", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\a"));
+    change(cx, |st| st.sidebar_collapsed = true);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("sidebar-rail").is_some());
+    assert!(cx.debug_bounds("rail-search").is_some(), "rail search button");
+    let search_button = cx.debug_bounds("rail-search").unwrap().center();
+    cx.simulate_click(search_button, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(!settings(cx).sidebar_collapsed, "clicking expands the sidebar");
+    cx.simulate_input("a.txt");
+    cx.run_until_parked();
+    assert_eq!(
+        view.update(cx, |v, _| v.query.clone()),
+        "a.txt",
+        "typing goes straight into the focused search box"
+    );
+}
+
+/// Ctrl+T / Enter and the "+" button respect one tab per folder in the same pane; the setting off
+/// restores duplicates, and normal navigation is not deduplicated.
+#[gpui::test]
+fn new_tab_paths_respect_one_tab_per_folder(cx: &mut TestAppContext) {
+    use crate::settings::NewTabAction;
+    let (a, b) = if cfg!(windows) {
+        (r"C:\a", r"C:\b")
+    } else {
+        ("/a", "/b")
+    };
+    let fs = FakeFs::new();
+    fs.insert_many(a, 1);
+    fs.insert_many(b, 1);
+    let (ws, cx) = setup_workspace(cx, fs, a);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(a));
+    change(cx, |st| st.tab_layout = crate::settings::TabLayout::Vertical);
+    cx.run_until_parked();
+    let count = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.tab_views().count());
+    let active_path = |cx: &mut VisualTestContext| {
+        ws.update(cx, |ws, cx| {
+            ws.active_view()
+                .read(cx)
+                .display_path()
+                .map(Path::to_path_buf)
+        })
+    };
+
+    // Typed path in the Ctrl+T picker: opens b once, then reuses its tab.
+    cx.simulate_keystrokes("ctrl-t");
+    cx.run_until_parked();
+    cx.simulate_input(b);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        (count(cx), active_path(cx)),
+        (2, Some(p(b))),
+        "typed path opens b"
+    );
+
+    cx.simulate_keystrokes("ctrl-t");
+    cx.run_until_parked();
+    cx.simulate_input(b);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(count(cx), 2, "same folder in same pane reuses tab");
+
+    // Ctrl+T then Enter on the current folder ("New tab here") also reuses it.
+    cx.simulate_keystrokes("ctrl-t");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!((count(cx), active_path(cx)), (2, Some(p(b))));
+
+    // The sidebar's "+" button goes through the same picker.
+    press_as(cx, "Button", &t!("sidebar.new_tab"));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(count(cx), 2, "+ button reuses the current folder's tab");
+
+    // New tab action set to "current folder" also respects the setting.
+    change(cx, |st| st.new_tab = NewTabAction::CurrentFolder);
+    cx.simulate_keystrokes("ctrl-t");
+    cx.run_until_parked();
+    assert_eq!(count(cx), 2, "current-folder new tab reuses the tab");
+
+    // With the setting off, duplicates are allowed again.
+    change(cx, |st| st.one_tab_per_folder = false);
+    cx.simulate_keystrokes("ctrl-t");
+    cx.run_until_parked();
+    assert_eq!(count(cx), 3, "setting off opens a duplicate tab");
+
+    // Normal in-tab navigation is unaffected: navigating away keeps the tab.
+    change(cx, |st| st.one_tab_per_folder = true);
+    view.update(cx, |e, cx| e.navigate(p(a), NavKind::New, cx));
+    wait_until(cx, &view, "navigate a", loaded(a));
+    assert_eq!(count(cx), 3);
+}
+
 /// Ctrl+B collapses the sidebar to a column of icons and back (#91); the setting keeps it.
 #[gpui::test]
 fn ctrl_b_collapses_the_sidebar(cx: &mut TestAppContext) {
@@ -2849,8 +2954,19 @@ fn ctrl_t_does_what_settings_say(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(tab_count(&ws, cx), 1);
 
-    // A new tab on the current folder, straight away.
+    // A new tab on the current folder, straight away; with one tab per folder on, the current
+    // tab is reused instead of opening a duplicate.
     change(cx, |s| s.new_tab = NewTabAction::CurrentFolder);
+    cx.simulate_keystrokes("ctrl-t");
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert!(ws.palette.open.is_none());
+        assert_eq!(tab_paths(ws, cx), [Some(p(r"C:\a"))]);
+        assert_eq!(ws.active_ix(), 0);
+    });
+
+    // With one tab per folder off, the same action opens a duplicate.
+    change(cx, |s| s.one_tab_per_folder = false);
     cx.simulate_keystrokes("ctrl-t");
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
@@ -2860,7 +2976,10 @@ fn ctrl_t_does_what_settings_say(cx: &mut TestAppContext) {
     });
 
     // A new tab with Home.
-    change(cx, |s| s.new_tab = NewTabAction::Home);
+    change(cx, |s| {
+        s.one_tab_per_folder = true;
+        s.new_tab = NewTabAction::Home;
+    });
     cx.simulate_keystrokes("ctrl-t");
     cx.run_until_parked();
     let home = t!("home.title").into_owned();
@@ -4463,7 +4582,8 @@ fn new_tabs_go_to_the_end_and_tabs_from_content_follow_their_opener(cx: &mut Tes
         cx.run_until_parked();
     };
 
-    // Ctrl+T with B shown: the new tab is last.
+    // New tab with B shown: the new tab is last (duplicates allowed while the setting is off).
+    change(cx, |s| s.one_tab_per_folder = false);
     show(&ws, cx, 1);
     cx.dispatch_action(NewTab);
     cx.run_until_parked();
@@ -4474,6 +4594,7 @@ fn new_tabs_go_to_the_end_and_tabs_from_content_follow_their_opener(cx: &mut Tes
     );
     ws.update_in(cx, |ws, window, cx| ws.close_tab(3, window, cx));
     cx.run_until_parked();
+    change(cx, |s| s.one_tab_per_folder = true);
 
     // Three folders opened from B in the background: right after B, in click order.
     show(&ws, cx, 1);
@@ -4557,9 +4678,12 @@ fn tab_reaches_the_other_pane_while_home_is_shown(cx: &mut TestAppContext) {
     );
 
     // The other pane is usable: a new tab on its current folder opened there
-    // (Ctrl+T set to do that straight away), Home untouched.
+    // (Ctrl+T set to do that straight away, duplicates allowed for this check), Home untouched.
     use crate::settings::NewTabAction;
-    change(cx, |s| s.new_tab = NewTabAction::CurrentFolder);
+    change(cx, |s| {
+        s.new_tab = NewTabAction::CurrentFolder;
+        s.one_tab_per_folder = false;
+    });
     cx.simulate_keystrokes("ctrl-t");
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {

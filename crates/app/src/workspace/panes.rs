@@ -216,7 +216,7 @@ impl Workspace {
         }
     }
 
-    /// The title row (search box, window buttons) over the panes. The focused pane draws it,
+    /// The title row (drag area, operations and window buttons) over the panes. The focused pane draws it,
     /// with its own search box; it spans both panes, so focusing a pane doesn't move it.
     pub(super) fn render_panes(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let title_row = (!Self::tabs_in_title(cx)).then(|| {

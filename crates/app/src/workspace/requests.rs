@@ -241,12 +241,8 @@ impl Workspace {
     ) {
         if new_tab || self.active_pinned_elsewhere(&path, cx) {
             let at = self.panes[self.focused].tabs.len();
-            if new_tab {
-                self.open_tab(path.clone(), at, true, window, cx);
-            } else {
-                // A pinned tab keeps its folder: one beside it, or the tab already on it.
-                self.open_folder_tab(path.clone(), at, true, window, cx);
-            }
+            // Both paths respect one tab per folder: the existing tab in this pane comes forward.
+            self.open_folder_tab(path.clone(), at, true, window, cx);
             if !select.is_empty() {
                 self.active_view()
                     .update(cx, |e, cx| e.select_in_folder(&path, select, cx));

@@ -1017,20 +1017,6 @@ impl Sidebar {
         Some(view.update(cx, |e, cx| e.render_sidebar_search(width, window, cx)))
     }
 
-    /// The search box in the collapsed rail's column: only its magnifier, but still focuses the
-    /// active pane's search box with Ctrl+F.
-    pub(super) fn render_rail_search(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let view = self.props.view.clone()?;
-        // One pixel over the collapse threshold keeps the text input in the tree, so Ctrl+F
-        // and F6 can focus it in the rail.
-        let width = theme::h_ctl() + gpui::px(1.);
-        Some(view.update(cx, |e, cx| e.render_sidebar_search(width, window, cx)))
-    }
-
     fn render_full_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let body = div()
             .flex_1()

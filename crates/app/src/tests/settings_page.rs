@@ -2,6 +2,84 @@
 
 use super::*;
 
+/// The pane-bar button switches on Appearance › Layout toggle with a click and immediately
+/// hide/show the button in the pane bar (regression: previously they only moved focus).
+#[gpui::test]
+fn pane_bar_visibility_switches_toggle_and_apply(cx: &mut TestAppContext) {
+    use crate::settings::SettingsStore;
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\o"));
+    cx.simulate_resize(gpui::size(gpui::px(1500.), gpui::px(1000.)));
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.appearance"));
+    cx.run_until_parked();
+    let hidden = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .pane_bar_hidden
+                .clone()
+        })
+    };
+    let paste = t!("ctx.paste").into_owned();
+
+    // Keyboard: Tab to the switch and press Space.
+    screen::connect(cx);
+    let mut reached = false;
+    for _ in 0..200 {
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        if screen::Screen::read(cx)
+            .focused()
+            .is_some_and(|n| n.role() == "Switch" && n.label() == paste)
+        {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "Tab reaches the Paste switch");
+    press_space(cx);
+    assert!(
+        hidden(cx).iter().any(|k| k == "paste"),
+        "Space on the focused switch hides Paste"
+    );
+
+    // Mouse click toggles it back; a screen-reader Click toggles it again.
+    let at = cx
+        .debug_bounds("paste")
+        .expect("the Paste switch is drawn")
+        .center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        !hidden(cx).iter().any(|k| k == "paste"),
+        "clicking the switch shows Paste again"
+    );
+    press_as(cx, "Switch", &paste);
+    assert!(
+        hidden(cx).iter().any(|k| k == "paste"),
+        "Click action hides Paste"
+    );
+}
+
+/// Presses Space on the focused key-stop control (GPUI activates on the release too).
+fn press_space(cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("space");
+    let keystroke = gpui::Keystroke::parse("space").unwrap();
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+}
+
 /// Accent hex field: shows the current color, applies only complete codes, and follows changes
 /// made elsewhere. The actual color is process-wide and other tests run concurrently, so only the
 /// setting is checked here; conversion is tested in theme.

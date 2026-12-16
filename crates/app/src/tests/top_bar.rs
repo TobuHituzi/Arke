@@ -1,4 +1,4 @@
-//! The title row and the pane rows: the search box sits centered in the window's title row and
+//! The title row and the pane rows: the search box sits at the top of the sidebar and
 //! searches the active pane (each pane keeps its own query); every pane's first row holds Up, its
 //! path bar, the folder's or the selection's buttons, and the view buttons; what a pane is
 //! filtered by is the search box's (its tokens and scope). The item count and the selection's

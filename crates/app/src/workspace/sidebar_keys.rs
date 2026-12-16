@@ -586,9 +586,13 @@ impl Workspace {
             Region::Toolbar => view.update(cx, |e, cx| e.focus_toolbar(window, cx)),
             Region::Search => {
                 if !self.focus_page_search(window, cx) {
-                    view.update(cx, |e, cx| {
-                        e.focus_filter(&crate::explorer::FocusFilter, window, cx);
-                    });
+                    if crate::theme::sidebar_collapsed() {
+                        self.reveal_search(super::rail::SearchFocus::Filter, window, cx);
+                    } else {
+                        view.update(cx, |e, cx| {
+                            e.focus_filter(&crate::explorer::FocusFilter, window, cx);
+                        });
+                    }
                 }
             }
             Region::Notice => {

@@ -1,16 +1,17 @@
 //! The title row above the panes, and the first row of each pane.
 //!
 //! Title row: with tabs on top, back, forward and refresh on the left (with tabs on the side they
-//! sit in the sidebar's header, which lines up with this row); the search box in the middle; the
-//! progress ring and the window buttons on the right. It belongs to the window, not to a pane:
-//! the active pane draws it with its own search box, so each pane keeps its own query, switching
-//! panes swaps the query shown, and splitting the tab doesn't move anything.
-//! - The search box rests at about [`SEARCH_SHARE`] of the row, centered on it. Long text grows it
-//!   sideways into the row's empty space, never over the buttons.
+//! sit in the sidebar's header, which lines up with this row); the search box now sits at the
+//! top of the sidebar above the places, while the title row keeps its empty drag area, the
+//! progress ring and the window buttons. The active pane's search box is drawn in the sidebar,
+//! so each pane keeps its own query, switching panes swaps the query shown, and splitting the tab
+//! doesn't move anything.
+//! - The sidebar search box fits the sidebar's width; long text is clipped inside it.
 //! - While it has focus, the pane it searches is outlined.
-//! - It holds the conditions as tokens before the text, and the scope on its right.
-//! - Every empty part of the row (between controls, above and below them) drags the window; a
-//!   double click there maximizes it.
+//! - It holds the conditions as tokens before the text, and the scope on its right; in the narrow
+//!   sidebar box several conditions collapse to one counting token.
+//! - Every empty part of the title row (between controls, above and below them) drags the
+//!   window; a double click there maximizes it.
 //!
 //! With the tab strip in the title bar ([`tabs_in_title_bar`], tabs on top), the window draws the
 //! title row itself (`workspace/title_bar.rs`) and this one isn't drawn: the search moves into
@@ -459,7 +460,7 @@ impl Explorer {
         Some(both.children(ops).child(admin_mark()).into_any_element())
     }
 
-    /// The search box with the pane's commands (it's drawn in the title row, outside the pane).
+    /// The search box with the pane's commands (legacy title-row wrapper).
     fn render_search(
         &mut self,
         state: SearchBox,

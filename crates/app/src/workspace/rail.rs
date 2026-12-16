@@ -154,7 +154,61 @@ fn drive_letter(root: &Path) -> String {
     text.trim_end_matches('\\').to_owned()
 }
 
+/// Which search box a keyboard shortcut or the rail's search button opens.
+#[derive(Clone, Copy)]
+pub(super) enum SearchFocus {
+    Filter,
+    Subfolders,
+    Computer,
+}
+
 impl Workspace {
+    /// Expands the sidebar when collapsed and focuses the active pane's search box (or the page's
+    /// own search box for Ctrl+F). The keyboard goes there once the expanded sidebar is drawn.
+    pub(super) fn reveal_search(
+        &mut self,
+        focus: SearchFocus,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let collapsed = theme::sidebar_collapsed();
+        if collapsed {
+            self.collapse_sidebar(false, true, window, cx);
+        }
+        if collapsed {
+            cx.defer_in(window, move |this, window, cx| {
+                this.focus_search_now(focus, window, cx);
+            });
+        } else {
+            self.focus_search_now(focus, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Focuses the search box immediately (the sidebar must be visible).
+    pub(super) fn focus_search_now(
+        &mut self,
+        focus: SearchFocus,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(focus, SearchFocus::Filter) && self.focus_page_search(window, cx) {
+            return;
+        }
+        let view = self.active_view().clone();
+        view.update(cx, |e, cx| match focus {
+            SearchFocus::Filter => {
+                e.focus_filter(&crate::explorer::FocusFilter, window, cx);
+            }
+            SearchFocus::Subfolders => {
+                e.focus_search(&crate::explorer::FocusSearch, window, cx);
+            }
+            SearchFocus::Computer => {
+                e.focus_computer_search(&crate::explorer::FocusComputerSearch, window, cx);
+            }
+        });
+    }
+
     /// Ctrl+B or the sidebar button: the setting is kept, so the next window starts the same way.
     pub(super) fn toggle_sidebar(
         &mut self,
@@ -745,8 +799,8 @@ impl Sidebar {
                         .child(Workspace::sidebar_toggle(self.workspace.clone())),
                 )
             })
-            // The search box stays reachable when the sidebar is collapsed to its rail.
-            .children(self.render_rail_search(window, cx))
+            // Search: expands the sidebar and puts the keyboard in the search box.
+            .child(self.rail_search())
             // Back and forward, which the full sidebar has in its title row.
             .children(self.rail_nav(cx))
             .when(runs.sticky_home && !home_hidden, |d| {
@@ -835,6 +889,22 @@ impl Sidebar {
             }
         }
         places
+    }
+
+    /// The search button in the collapsed rail: compact icon button that expands the sidebar and
+    /// focuses the search box, as Ctrl+F does.
+    fn rail_search(&self) -> AnyElement {
+        rail_button(
+            "rail-search",
+            icon(Icon::Search, false),
+            &t!("filter.placeholder"),
+            false,
+        )
+        .debug_selector(|| "rail-search".to_owned())
+        .on_click(self.on_window(|this, _: &ClickEvent, window, cx| {
+            this.reveal_search(SearchFocus::Filter, window, cx);
+        }))
+        .into_any_element()
     }
 
     /// Home: open (Ctrl: in a new tab behind); while it is shown it stays, closing no tab (#581).
