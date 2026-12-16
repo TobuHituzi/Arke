@@ -4,10 +4,9 @@
 # from release.yml with `uses:`: a called workflow got an empty key from the environment.)
 name: virustotal
 
+# Fork note: manual only. The fork has no VirusTotal environment secret, so the
+# upstream workflow_run trigger failed on every fork release.
 on:
-  workflow_run: # zizmor: ignore[dangerous-triggers] only our own release workflow triggers it, on a tag we pushed
-    workflows: [release]
-    types: [completed]
   workflow_dispatch:
     inputs:
       tag:
