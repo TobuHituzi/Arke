@@ -38,7 +38,7 @@ fn open_list(cx: &mut TestAppContext) -> (Entity<Explorer>, &mut VisualTestConte
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::default(), r"C:\i");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\i"));
-    cx.simulate_resize(gpui::size(px(1400.), px(800.)));
+    cx.simulate_resize(gpui::size(px(2600.), px(800.)));
     cx.run_until_parked();
     (view, cx)
 }

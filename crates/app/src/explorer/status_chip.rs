@@ -139,10 +139,17 @@ impl Explorer {
                 },
             )
         });
+        let focused_pane = self.pane.active;
         Some(
             div()
                 .id("status-row")
-                .debug_selector(|| "status-row".to_owned())
+                .debug_selector(move || {
+                    if focused_pane {
+                        "status-row".to_owned()
+                    } else {
+                        "status-row-inactive".to_owned()
+                    }
+                })
                 .a11y_lazy(gpui::Role::Status, move || spoken.unwrap_or_default())
                 .flex_none()
                 .h(theme::s_24())
@@ -159,7 +166,13 @@ impl Explorer {
                     d.child(
                         div()
                             .id("status-row-count")
-                            .debug_selector(|| "status-row-info".to_owned())
+                            .debug_selector(move || {
+                                if focused_pane {
+                                    "status-row-info".to_owned()
+                                } else {
+                                    "status-row-info-inactive".to_owned()
+                                }
+                            })
                             .min_w_0()
                             .truncate()
                             .when_some(toggle, |d, (on_click, hint)| {

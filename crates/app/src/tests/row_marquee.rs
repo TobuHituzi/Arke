@@ -23,7 +23,7 @@ fn open_rows(cx: &mut TestAppContext) -> (Entity<Explorer>, &mut VisualTestConte
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::default(), r"C:\r");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\r"));
-    cx.simulate_resize(gpui::size(px(1400.), px(800.)));
+    cx.simulate_resize(gpui::size(px(2600.), px(800.)));
     cx.run_until_parked();
     (view, cx)
 }
@@ -149,7 +149,7 @@ fn a_marquee_box_stays_inside_the_list_once_it_scrolled(cx: &mut TestAppContext)
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::default(), r"C:\many");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\many"));
-    cx.simulate_resize(gpui::size(px(1400.), px(800.)));
+    cx.simulate_resize(gpui::size(px(2600.), px(800.)));
     cx.run_until_parked();
     let x = drawn(cx, "name:f000.txt").right() + px(40.);
     let from = on_row(&view, cx, x, 2.);
@@ -292,7 +292,7 @@ fn the_column_view_draws_a_marquee_from_beside_a_name(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::default(), r"C:\m\one");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\m\one"));
-    cx.simulate_resize(gpui::size(px(1400.), px(800.)));
+    cx.simulate_resize(gpui::size(px(2600.), px(800.)));
     cx.dispatch_action(crate::explorer::ViewColumns);
     wait_until(cx, &view, "the column view", Explorer::columns_active);
     cx.run_until_parked();

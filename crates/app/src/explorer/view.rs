@@ -316,7 +316,16 @@ impl Render for Explorer {
             .child(
                 // The paper: the single sheet holding the list
                 div()
-                    .debug_selector(|| "paper".to_owned())
+                    .debug_selector({
+                        let focused_pane = self.pane.active;
+                        move || {
+                            if focused_pane {
+                                "paper".to_owned()
+                            } else {
+                                "paper-inactive".to_owned()
+                            }
+                        }
+                    })
                     .relative()
                     .flex()
                     .flex_col()

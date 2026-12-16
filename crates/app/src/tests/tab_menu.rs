@@ -344,7 +344,7 @@ fn tabs_keep_their_widths_while_closing_with_the_mouse(cx: &mut TestAppContext) 
     ];
     let (ws, cx) = window(cx, &dirs);
     // Seven tabs are squeezed here (the strip is the window less the sidebar); four aren't.
-    cx.simulate_resize(size(px(1400.), px(700.)));
+    cx.simulate_resize(size(px(2400.), px(700.)));
     layout(cx, TabLayout::Horizontal);
     settle(cx);
 
@@ -381,28 +381,3 @@ fn tabs_keep_their_widths_while_closing_with_the_mouse(cx: &mut TestAppContext) 
     );
 }
 
-/// With the tabs in the sidebar's list nothing is held: the rows keep their size anyway, and no
-/// width is left behind for the strip if the layout changes later.
-#[gpui::test]
-fn the_vertical_list_holds_nothing(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx, &[r"C:\a", r"C:\b", r"C:\c", r"C:\d"]);
-    layout(cx, TabLayout::Vertical);
-    settle(cx);
-    let id: &'static str = "tab-1";
-    let at = cx.debug_bounds(id).expect("the tab is drawn").center();
-    cx.simulate_mouse_move(at, None, Modifiers::none());
-    cx.simulate_mouse_down(at, MouseButton::Middle, Modifiers::none());
-    cx.simulate_mouse_up(at, MouseButton::Middle, Modifiers::none());
-    settle(cx);
-    assert_eq!(shown(&ws, cx).len(), 3);
-    layout(cx, TabLayout::Horizontal);
-    settle(cx);
-    let normal = tab_width(cx, 1);
-    cx.simulate_mouse_move(point(px(500.), px(650.)), None, Modifiers::none());
-    settle(cx);
-    assert_eq!(
-        tab_width(cx, 1),
-        normal,
-        "no held width came out of the vertical list"
-    );
-}

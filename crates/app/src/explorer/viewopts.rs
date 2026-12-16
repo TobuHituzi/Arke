@@ -162,7 +162,16 @@ impl Explorer {
             )));
         let button = div()
             .id("view-options")
-            .debug_selector(|| "view-options".to_owned())
+            .debug_selector({
+                let focused_pane = self.pane.active;
+                move || {
+                    if focused_pane {
+                        "view-options".to_owned()
+                    } else {
+                        "view-options-inactive".to_owned()
+                    }
+                }
+            })
             .a11y_button(t!("view.options"))
             .a11y_open_close(open, cx.entity().downgrade(), |this, window, cx| {
                 this.toggle_view_options_by_key(window, cx);

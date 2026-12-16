@@ -30,7 +30,7 @@ fn open_list(
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::default(), r"C:\l");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\l"));
-    cx.simulate_resize(gpui::size(px(1000.), px(600.)));
+    cx.simulate_resize(gpui::size(px(1760.), px(600.)));
     cx.run_until_parked();
     view.update(cx, |v, cx| v.pick_view_mode(ViewMode::List, cx));
     cx.run_until_parked();

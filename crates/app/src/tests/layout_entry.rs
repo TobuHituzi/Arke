@@ -179,8 +179,22 @@ fn edit_layout_is_in_the_right_click_of_places_that_cant_be_hidden(cx: &mut Test
         assert!(!drawn(cx, "layout-editor"));
     };
 
-    // Below the tabs in the sidebar.
-    try_menu(cx, "tab-list-end");
+    // The sidebar's empty space below the places (where the tabs list once ended).
+    {
+        let frame = bounds(cx, "sidebar-places-frame");
+        let at = gpui::point(frame.center().x, frame.bottom() - px(8.));
+        cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+        cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+        settle(cx);
+        let rows = side_menus::labels(cx).unwrap_or_else(|| panic!("the empty space opens a menu"));
+        assert!(rows.contains(&edit), "{rows:?}");
+        side_menus::pick(cx, &edit);
+        settle(cx);
+        assert!(drawn(cx, "layout-editor"), "the editor opens");
+        cx.simulate_keystrokes("escape");
+        settle(cx);
+        assert!(!drawn(cx, "layout-editor"));
+    }
     // Up, in the pane bar (the path box keeps its own menu).
     try_menu(cx, "up");
 

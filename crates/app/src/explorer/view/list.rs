@@ -269,6 +269,7 @@ impl Explorer {
         focused: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let focused_pane = self.pane.active;
         // A program opens files dropped on it; it isn't a file inside an expanded folder then.
         let program = self.drop_program(ix);
         let drop_dir = if program.is_some() {
@@ -293,6 +294,7 @@ impl Explorer {
             is_cursor,
             focused,
             drop_ok.as_ref().map(Rc::clone),
+            focused_pane,
         );
         // The row's wash draws the highlight of a folder or program row; a file inside an expanded
         // folder passes drops to that folder and isn't highlighted itself.
@@ -308,7 +310,13 @@ impl Explorer {
         };
         // While a marquee drawn from this row's blank space is under way, the row drags nothing.
         Self::item_events_dragging(ix, place, self.row_drags(ix), cx)
-            .debug_selector(move || format!("row-{ix}"))
+            .debug_selector(move || {
+                if focused_pane {
+                    format!("row-{ix}")
+                } else {
+                    format!("row-{ix}-inactive")
+                }
+            })
             .group(group)
             .relative()
             .map(|d| match width {
@@ -477,6 +485,7 @@ impl Explorer {
                 RenamePlace::Row,
                 Some(press),
                 rename_box_h(self.row_height()),
+                self.pane.active,
             ))
             .children(super::super::compare::compare_badge(
                 self.compare_mark(&entry.name),
@@ -790,11 +799,19 @@ impl Explorer {
                 RenamePlace::Tile,
                 None,
                 theme::s_24(),
+                self.pane.active,
             ),
             None => div()
                 .debug_selector({
                     let name = Arc::clone(&entry.name);
-                    move || format!("name:{name}")
+                    let focused_pane = self.pane.active;
+                    move || {
+                        if focused_pane {
+                            format!("name:{name}")
+                        } else {
+                            format!("name:{name}-inactive")
+                        }
+                    }
                 })
                 .w_full()
                 .text_center()
@@ -1723,10 +1740,17 @@ impl Explorer {
             self.view().map_or(0, |v| v.len())
         };
         // A refresh just landed: the list fades back in from blank (#612), styled in place.
+        let focused_pane = self.pane.active;
         self.refresh_flash
             .list(div(), window)
             .id("file-list")
-            .debug_selector(|| "file-list".to_owned())
+            .debug_selector(move || {
+                if focused_pane {
+                    "file-list".to_owned()
+                } else {
+                    "file-list-inactive".to_owned()
+                }
+            })
             .a11y_list(|| self.list_a11y_label(), count)
             .key_context("FileList")
             .track_focus(&self.list_focus)

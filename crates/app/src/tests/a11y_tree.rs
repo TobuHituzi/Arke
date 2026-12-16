@@ -1735,6 +1735,8 @@ fn choice(cx: &mut VisualTestContext) -> (String, String, String) {
 #[gpui::test]
 fn the_sort_flyout_works_from_the_keyboard(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
+    // Wide enough that Sort is in the row, not folded into "…" (panes are half-width now).
+    cx.simulate_resize(gpui::size(gpui::px(2400.), gpui::px(900.)));
     let sort = t!("view.sort").into_owned();
     row_to(cx, &sort);
     press(cx, "enter");
@@ -1815,6 +1817,8 @@ fn tab_goes_round_the_view_options_flyout(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_view_options_flyout_works_from_the_keyboard(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
+    // Wide enough that Sort is in the row, not folded into "…" (panes are half-width now).
+    cx.simulate_resize(gpui::size(gpui::px(2400.), gpui::px(900.)));
     let options = t!("view.options").into_owned();
     row_to(cx, &options);
     press(cx, "space");
@@ -2181,9 +2185,10 @@ fn collapsing_the_sidebar_gives_the_keyboard_to_the_folder(cx: &mut TestAppConte
     };
     assert_eq!(stop(cx), "list0");
     cx.simulate_keystrokes("tab");
-    assert_eq!(stop(cx), "sidebar");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(stop(cx), "sidebar", "past the other pane's list");
     cx.simulate_keystrokes("ctrl-b");
-    assert_eq!(stop(cx), "list0");
+    assert_eq!(stop(cx), "list1", "the folder of the pane that had the keyboard");
 }
 
 /// Shift with the menu key opens the card's menu, as Shift+F10 does (#795).

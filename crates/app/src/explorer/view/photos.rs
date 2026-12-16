@@ -378,6 +378,7 @@ impl Explorer {
                         RenamePlace::Caption,
                         None,
                         theme::s_24(),
+                        self.pane.active,
                     ))
                     .into_any_element(),
             ),

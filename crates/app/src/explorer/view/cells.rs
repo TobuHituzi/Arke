@@ -60,10 +60,17 @@ pub(in crate::explorer) fn row_wash(
     is_cursor: bool,
     focused: bool,
     drop_ok: Option<Rc<Cell<bool>>>,
+    focused_pane: bool,
 ) -> gpui::Div {
     let inset = theme::row_wash_inset();
     div()
-        .debug_selector(move || format!("row-wash-{ix}"))
+        .debug_selector(move || {
+            if focused_pane {
+                format!("row-wash-{ix}")
+            } else {
+                format!("row-wash-{ix}-inactive")
+            }
+        })
         .absolute()
         .left_0()
         .right_0()
@@ -162,6 +169,7 @@ pub(super) fn name_cell(
     place: RenamePlace,
     on_press: Option<NamePress>,
     box_h: Pixels,
+    focused_pane: bool,
 ) -> AnyElement {
     match rename {
         Some((input, problem)) => {
@@ -233,7 +241,13 @@ pub(super) fn name_cell(
                 div()
                     .debug_selector({
                         let name = Arc::clone(&entry.name);
-                        move || format!("name:{name}")
+                        move || {
+                            if focused_pane {
+                                format!("name:{name}")
+                            } else {
+                                format!("name:{name}-inactive")
+                            }
+                        }
                     })
                     .min_w_0()
                     .truncate()
