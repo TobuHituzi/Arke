@@ -292,7 +292,17 @@ impl Workspace {
         match view.typing_in(window, cx) {
             Some(crate::explorer::TypingIn::PathBar) => Region::PathBar,
             Some(crate::explorer::TypingIn::Search) => Region::Search,
-            None => Region::List,
+            None => {
+                // The other pane's path bar or search box: same regions, its list is still
+                // the List region (F6 then goes on from there).
+                let other_side = 1 - self.focused;
+                let other = self.panes[other_side].active_view().read(cx);
+                match other.typing_in(window, cx) {
+                    Some(crate::explorer::TypingIn::PathBar) => Region::PathBar,
+                    Some(crate::explorer::TypingIn::Search) => Region::Search,
+                    None => Region::List,
+                }
+            }
         }
     }
 
@@ -357,27 +367,26 @@ impl Workspace {
         }
         if let Some(page) = self.page_focus(cx) {
             return ((self.home_open() || self.recycle_open()) && page.is_focused(window))
-                .then_some(Stop::List(0));
+                .then_some(Stop::List(self.focused));
         }
-        self.tabs[self.active]
-            .panes
-            .iter()
-            .position(|pane| {
-                let view = pane.view.read(cx);
-                gpui::Focusable::focus_handle(view, cx).is_focused(window) && !view.list_keeps_tab()
-            })
-            .map(Stop::List)
+        (0..2).find(|&side| {
+            let view = self.panes[side].active_view().read(cx);
+            gpui::Focusable::focus_handle(view, cx).is_focused(window) && !view.list_keeps_tab()
+        })
+        .map(Stop::List)
     }
 
     /// Every stop, in the order Tab goes (see [`Stop`]).
     fn stops(&self, cx: &mut gpui::App) -> Vec<Stop> {
         let page = self.page_focus(cx).is_some();
-        let lists = if page {
-            1
+        // Both panes' lists are stops, left then right; on a page only the focused pane's
+        // list (the page covers the window).
+        let lists: Vec<Stop> = if page {
+            vec![Stop::List(self.focused)]
         } else {
-            self.tabs[self.active].panes.len()
+            vec![Stop::List(0), Stop::List(1)]
         };
-        let mut ring: Vec<Stop> = (0..lists).map(Stop::List).collect();
+        let mut ring: Vec<Stop> = lists;
         if Self::sidebar_takes_keys(cx) {
             ring.push(Stop::Sidebar);
         }
@@ -412,7 +421,7 @@ impl Workspace {
             return false;
         };
         // The Home page's sections are stops of their own.
-        if now == Stop::List(0) && self.home_open() && self.home_tab_section(forward, cx) {
+        if now == Stop::List(self.focused) && self.home_open() && self.home_tab_section(forward, cx) {
             return true;
         }
         let ring = self.stops(cx);
@@ -433,7 +442,7 @@ impl Workspace {
             self.active_view()
                 .update(cx, |e, cx| e.cancel_path_edit(window, cx));
             let next = if forward {
-                Stop::List(0)
+                Stop::List(self.focused)
             } else {
                 ring[ring.len() - 1]
             };
@@ -462,15 +471,15 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match stop {
-            Stop::List(pane) => {
+            Stop::List(side) => {
                 if self.home_open() {
                     self.home_enter(forward, cx);
                 }
-                let tab = self.active;
-                if pane == self.tabs[tab].active_pane {
+                if side == self.focused {
                     self.focus_active(window, cx);
                 } else {
-                    self.activate_pane(tab, pane, window, cx);
+                    // Tabbing to the other pane's list gives that pane the keyboard.
+                    self.activate_side(side, window, cx);
                 }
             }
             Stop::Toolbar => self.focus_region(Region::Toolbar, window, cx),
@@ -861,7 +870,7 @@ impl Workspace {
 /// agree about where things are. The tab strip and the preview are not stops.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stop {
-    /// The list of this pane (index in the tab).
+    /// The list of this pane (0 left, 1 right).
     List(usize),
     Sidebar,
     PathBar,

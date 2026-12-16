@@ -164,7 +164,7 @@ fn active_tab(window: gpui::WindowHandle<Workspace>, cx: &mut TestAppContext) ->
 
 fn saved_window(paths: &[&str], place: Option<WindowPlace>) -> SessionWindow {
     SessionWindow {
-        session: Session {
+        session: Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
             workspace: None,
             tabs: paths.iter().map(|path| tab(path)).collect(),
             active: 0,
@@ -526,7 +526,7 @@ fn every_open_window_is_saved_and_closing_one_drops_only_it(cx: &mut TestAppCont
     let saved = saved_windows(cx);
     assert_eq!(saved.len(), 2, "{saved:?}");
     let tabs = |w: &SessionWindow| -> Vec<PathBuf> {
-        w.session.tabs.iter().map(|t| t.panes[0].clone()).collect()
+        w.session.pane_groups()[0].iter().map(|t| t.path.clone()).collect()
     };
     let mut all: Vec<Vec<PathBuf>> = saved.iter().map(tabs).collect();
     all.sort();
@@ -550,7 +550,7 @@ fn every_open_window_is_saved_and_closing_one_drops_only_it(cx: &mut TestAppCont
     assert!(workspaces(cx).is_empty());
     assert_eq!(saved_firsts(cx), [p(r"C:\a")]);
     let session = cx.update(|cx| SettingsStore::global(cx).read(cx).settings.session.clone());
-    assert_eq!(session.tabs.len(), 2, "what older versions read too");
+    assert_eq!(session.panes[0].tabs.len(), 2, "the used-last window's left pane");
 }
 
 /// "New windows open to: Last tabs" brings back every window of the last session, each with its
@@ -1041,7 +1041,7 @@ fn window_close(cx: &mut TestAppContext) -> usize {
 /// A saved window whose tabs are the given folders, the ones in `pinned` pinned.
 fn saved_window_with_pins(paths: &[&str], pinned: &[&str]) -> SessionWindow {
     SessionWindow {
-        session: Session {
+        session: Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
             workspace: None,
             tabs: paths
                 .iter()
@@ -1090,7 +1090,7 @@ fn pinned_tabs_come_back_when_last_tabs_is_off(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let ws = window.read(cx).unwrap();
         assert_eq!(pinned_tabs(ws, cx), [true, true, false]);
-        assert_eq!(ws.active, 2, "the start tab is the active one");
+        assert_eq!(ws.active_ix(), 2, "the start tab is the active one");
     });
 }
 
@@ -1125,7 +1125,7 @@ fn pinned_tabs_come_back_around_a_folder_asked_for(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let ws = window.read(cx).unwrap();
         assert_eq!(pinned_tabs(ws, cx), [true, true, false]);
-        assert_eq!(ws.active, 2, "the folder asked for is the active tab");
+        assert_eq!(ws.active_ix(), 2, "the folder asked for is the active tab");
     });
 }
 
@@ -1184,12 +1184,12 @@ fn a_pinned_tab_is_saved_when_last_tabs_is_off(cx: &mut TestAppContext) {
             .last_pinned_tabs()
     });
     assert_eq!(
-        pinned
+        pinned.panes[0]
             .tabs
             .iter()
-            .map(|t| t.panes.clone())
+            .map(|t| t.path.clone())
             .collect::<Vec<_>>(),
-        [vec![p(r"C:\a")]]
+        [p(r"C:\a")]
     );
 }
 

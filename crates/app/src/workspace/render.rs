@@ -80,8 +80,8 @@ impl Render for Workspace {
             !runs.sticky_home && !runs.above_drawn && !runs.below_drawn
         };
         if theme::set_sidebar_gone(gone) {
-            for pane in &self.tabs[self.active].panes {
-                pane.view.update(cx, |_, cx| cx.notify());
+            for group in &self.panes {
+                group.active_view().update(cx, |_, cx| cx.notify());
             }
         }
         let rows_h = Self::top_rows_height(cx);
@@ -123,7 +123,7 @@ impl Render for Workspace {
             )
             .on_action(cx.listener(Self::new_tab))
             .on_action(cx.listener(|this, _: &DuplicateTab, window, cx| {
-                this.duplicate_tab(this.active, window, cx);
+                this.duplicate_tab(this.active_ix(), window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenTerminal, _, cx| {
                 let view = this.active_view().clone();
@@ -147,13 +147,13 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(Self::prev_tab))
             .on_action(cx.listener(|this, _: &ToggleSyncBrowsing, _, cx| {
-                this.toggle_sync(this.active, cx);
+                this.toggle_sync(cx);
             }))
             .on_action(cx.listener(|this, _: &CompareFolders, _, cx| {
-                this.toggle_compare(this.active, cx);
+                this.toggle_compare(cx);
             }))
             .on_action(cx.listener(|this, _: &SelectDifferences, _, cx| {
-                this.select_differences(this.active, cx);
+                this.select_differences(cx);
             }))
             .on_action(cx.listener(|this, _: &OpenWorkspaces, window, cx| {
                 this.open_workspaces(window, cx);
@@ -491,7 +491,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        Self::strip_own_row(cx).then(|| self.render_tab_strip(false, window, cx))
+        Self::strip_own_row(cx).then(|| self.render_tab_strip(self.focused, false, window, cx))
     }
 
     /// While tabs closed with the mouse keep their widths (#488): watches the window's pointer
@@ -527,17 +527,22 @@ impl Workspace {
     )]
     pub(super) fn render_tab_strip(
         &self,
+        side: usize,
         in_title: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // The active tab's highlight travels to the new one when it changes (#605).
-        let active = self.tabs.get(self.active).map(|t| t.id);
-        self.sidebar.read(cx).tabs_glide.target(active.as_ref());
-        let tabs: Vec<AnyElement> = (0..self.tabs.len())
+        let active = Some(self.panes[side].active_tab().id);
+        if side == self.focused {
+            self.sidebar.read(cx).tabs_glide.target(active.as_ref());
+        }
+        // Row index into the sidebar snapshot (both panes, left then right).
+        let offset = (side == 1).then(|| self.panes[0].tabs.len()).unwrap_or(0);
+        let tabs: Vec<AnyElement> = (0..self.panes[side].tabs.len())
             .map(|ix| {
                 // Pinned tabs are narrow and don't shrink, like a browser's.
-                let pinned = self.tabs[ix].pinned;
+                let pinned = self.panes[side].tabs[ix].pinned;
                 div()
                     .when(pinned && !in_title, |d| {
                         d.w(crate::theme::scaled_px(tabstrip::PINNED_TAB_W))
@@ -562,9 +567,9 @@ impl Workspace {
                             .flex_shrink(1.)
                     })
                     .child({
-                        let strip_close = self.strip_close_shown(ix);
+                        let strip_close = self.strip_close_shown(side, ix);
                         self.sidebar
-                            .update(cx, |s, cx| s.render_tab(ix, strip_close, cx))
+                            .update(cx, |s, cx| s.render_tab(offset + ix, strip_close, cx))
                     })
                     .into_any_element()
             })
@@ -572,12 +577,12 @@ impl Workspace {
         // The active tab is scrolled into view each time it changes (opened, switched to with keys).
         let scroll = &self.strip.scroll;
         // Again when the strip changes width (the window was made narrower, say).
-        let reveal = (self.active, scroll.bounds().size.width);
+        let reveal = (self.panes[side].active, scroll.bounds().size.width);
         if self.strip.revealed.get() != Some(reveal) {
             // Once the tabs were laid out (the first frame after opening has no places yet).
-            if scroll.bounds_for_item(self.active).is_some() {
+            if scroll.bounds_for_item(self.panes[side].active).is_some() {
                 self.strip.revealed.set(Some(reveal));
-                scroll.scroll_to_item(self.active);
+                scroll.scroll_to_item(self.panes[side].active);
             } else if reveal.1 <= px(0.) {
                 // Not laid out yet: once more next frame (never in a loop).
                 cx.notify();

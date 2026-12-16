@@ -10,11 +10,7 @@ use super::Workspace;
 impl Workspace {
     /// Every pane of this window follows the rename, the ones behind a page and in other tabs too.
     pub(crate) fn follow_rename(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
-        let views: Vec<_> = self
-            .tabs
-            .iter()
-            .flat_map(|t| t.panes.iter().map(|p| p.view.clone()))
-            .collect();
+        let views: Vec<_> = self.all_views();
         for view in views {
             view.update(cx, |v, cx| v.follow_rename(from, to, cx));
         }

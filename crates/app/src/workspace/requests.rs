@@ -8,7 +8,7 @@ use std::sync::Arc;
 use arke_core::NavKind;
 use gpui::{App, Context, Window};
 
-use super::{Pane, Workspace};
+use super::Workspace;
 use crate::explorer::Explorer;
 use crate::shell::WindowRef;
 
@@ -35,12 +35,12 @@ impl Workspace {
         use arke_core::takeover::Target;
         match target {
             Target::Folder(path) => {
-                if let Some((tab, pane)) = self.tab_showing(&path, cx) {
-                    self.activate_pane(tab, pane, window, cx);
+                if let Some((side, ix)) = self.tab_showing(&path, cx) {
+                    self.activate_in(side, ix, window, cx);
                     self.active_view()
                         .update(cx, |e, cx| e.select_in_folder(&path, select, cx));
                 } else {
-                    let at = self.tabs.len();
+                    let at = self.panes[self.focused].tabs.len();
                     self.open_tab(path, at, true, window, cx);
                     self.active_view()
                         .update(cx, |e, _| e.select_on_arrival(select));
@@ -61,20 +61,14 @@ impl Workspace {
         let mark = next_early_mark();
         match target {
             Target::Folder(path) => {
-                let active = self.active;
-                let Some(tab) = self.tabs.get_mut(active) else {
-                    return;
-                };
-                let Some(pane) = tab.panes.get_mut(tab.active_pane) else {
-                    return;
-                };
-                if pane
+                let tab = self.panes[self.focused].active_tab_mut();
+                if tab
                     .view
                     .read(cx)
                     .display_path()
                     .is_some_and(|p| crate::explorer::same_folder(p, path))
                 {
-                    pane.early = Some((path.clone(), mark));
+                    tab.early = Some((path.clone(), mark));
                 }
             }
             Target::RecycleBin => {
@@ -118,11 +112,11 @@ impl Workspace {
         use arke_core::takeover::Target;
         match target {
             Target::Folder(path) => {
-                let Some((tab, pane, _)) = self.early_pane(path, cx) else {
+                let Some((side, ix, _)) = self.early_pane(path, cx) else {
                     return false;
                 };
-                self.tabs[tab].panes[pane].early = None;
-                self.activate_pane(tab, pane, window, cx);
+                self.panes[side].tabs[ix].early = None;
+                self.activate_in(side, ix, window, cx);
                 // No selection read from the window: what the tab has selected stays.
                 if !select.is_empty() {
                     self.active_view()
@@ -145,27 +139,24 @@ impl Workspace {
         }
     }
 
-    /// The tab side with the newest [`Self::mark_early`] mark for `path` that still shows it with
+    /// The tab with the newest [`Self::mark_early`] mark for `path` that still shows it with
     /// no page over it, and that mark.
     fn early_pane(&self, path: &Path, cx: &App) -> Option<(usize, usize, u64)> {
-        let mark = |pane: &Pane| {
-            let (early, mark) = pane.early.as_ref()?;
-            let shows = crate::explorer::same_folder(early, path)
-                && self.page_title(pane.view.entity_id()).is_none()
-                && pane
-                    .view
-                    .read(cx)
-                    .display_path()
-                    .is_some_and(|p| crate::explorer::same_folder(p, path));
-            shows.then_some(*mark)
-        };
         let mut newest: Option<(usize, usize, u64)> = None;
-        for (t, tab) in self.tabs.iter().enumerate() {
-            for (p, pane) in tab.panes.iter().enumerate() {
-                if let Some(m) = mark(pane)
-                    && newest.is_none_or(|(_, _, n)| m > n)
-                {
-                    newest = Some((t, p, m));
+        for (side, group) in self.panes.iter().enumerate() {
+            for (ix, tab) in group.tabs.iter().enumerate() {
+                let Some((early, mark)) = tab.early.as_ref() else {
+                    continue;
+                };
+                let shows = crate::explorer::same_folder(early, path)
+                    && self.page_title(tab.view.entity_id()).is_none()
+                    && tab
+                        .view
+                        .read(cx)
+                        .display_path()
+                        .is_some_and(|p| crate::explorer::same_folder(p, path));
+                if shows && newest.is_none_or(|(_, _, n)| *mark > n) {
+                    newest = Some((side, ix, *mark));
                 }
             }
         }
@@ -179,7 +170,7 @@ impl Workspace {
         crate::api::publish(
             window.window_handle().window_id().as_u64(),
             hwnd,
-            self.active,
+            self.panes[self.focused].active,
             &self.api_tabs(cx),
         );
     }
@@ -187,39 +178,36 @@ impl Workspace {
     /// Tests: the integration API's picture of this window.
     #[cfg(test)]
     pub(crate) fn api_state_for_test(&self, cx: &App) -> crate::api::WindowState {
-        crate::api::window_state(0, self.active, &self.api_tabs(cx))
+        crate::api::window_state(0, self.panes[self.focused].active, &self.api_tabs(cx))
     }
 
     /// Tests: publishes this window's state as window `id` with HWND `hwnd`; whether it was
     /// built again (see [`crate::api::publish`]).
     #[cfg(test)]
     pub(crate) fn api_publish_for_test(&self, id: u64, hwnd: isize, cx: &App) -> bool {
-        crate::api::publish(id, hwnd, self.active, &self.api_tabs(cx))
+        crate::api::publish(id, hwnd, self.panes[self.focused].active, &self.api_tabs(cx))
     }
 
-    /// What the integration API reads from each tab and pane.
+    /// What the integration API reads from each tab. Stage 1 compat shim: the focused pane's
+    /// tabs, each with its single pane (the additive `panes` form lands with stage 6).
     fn api_tabs<'a>(&'a self, cx: &'a App) -> Vec<crate::api::TabInput<'a>> {
         use crate::api::{Page, PaneInput, TabInput};
         use crate::assets::Icon;
-        self.tabs
+        self.panes[self.focused]
+            .tabs
             .iter()
             .map(|tab| TabInput {
-                active_pane: tab.active_pane,
-                panes: tab
-                    .panes
-                    .iter()
-                    .map(|pane| PaneInput {
-                        explorer: pane.view.read(cx),
-                        // Every frame, every pane: which page, not its translated name.
-                        page: self
-                            .page_icon(pane.view.entity_id())
-                            .map(|icon| match icon {
-                                Icon::KfHome => Page::Home,
-                                Icon::Trash => Page::RecycleBin,
-                                _ => Page::Other,
-                            }),
-                    })
-                    .collect(),
+                active_pane: 0,
+                panes: vec![PaneInput {
+                    explorer: tab.view.read(cx),
+                    page: self
+                        .page_icon(tab.view.entity_id())
+                        .map(|icon| match icon {
+                            Icon::KfHome => Page::Home,
+                            Icon::Trash => Page::RecycleBin,
+                            _ => Page::Other,
+                        }),
+                }],
             })
             .collect()
     }
@@ -235,7 +223,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if new_tab || self.active_pinned_elsewhere(&path, cx) {
-            let at = self.tabs.len();
+            let at = self.panes[self.focused].tabs.len();
             if new_tab {
                 self.open_tab(path.clone(), at, true, window, cx);
             } else {

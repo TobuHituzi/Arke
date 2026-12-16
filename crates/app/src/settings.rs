@@ -457,10 +457,115 @@ const fn half() -> f32 {
     0.5
 }
 
-/// The tabs of one window.
+pub(crate) const fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+pub(crate) const fn is_half(f: &f32) -> bool {
+    *f == 0.5
+}
+
+/// The pre-v2 tab list as two pane groups (see [`Session::pane_groups`]).
+pub(crate) fn migrated_groups(tabs: &[SessionTab]) -> [Vec<SessionTabV2>; 2] {
+    let leaf = |tab: &SessionTab, side: usize| -> Option<SessionTabV2> {
+        let path = tab.panes.get(side)?.clone();
+        let first_side = side == 0;
+        Some(SessionTabV2 {
+            path,
+            pinned: first_side && tab.pinned,
+            name: first_side.then(|| tab.name.clone()).flatten().filter(|_| tab.pinned),
+            home: first_side && tab.home,
+            page: first_side.then_some(tab.page).flatten(),
+            expanded: tab.expanded.get(side).cloned().unwrap_or_default(),
+            other: serde_json::Map::new(),
+        })
+    };
+    [
+        tabs.iter().filter_map(|t| leaf(t, 0)).collect(),
+        tabs.iter().filter_map(|t| leaf(t, 1)).collect(),
+    ]
+}
+
+/// Per-group active indices for a pre-v2 tab list (see [`Session::group_actives`]).
+pub(crate) fn legacy_group_actives(tabs: &[SessionTab], active: usize) -> [usize; 2] {
+    let kept: Vec<usize> = tabs
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| !t.panes.is_empty())
+        .map(|(ix, _)| ix)
+        .collect();
+    let at = |pred: &dyn Fn(&SessionTab) -> bool| {
+        kept.iter()
+            .filter(|&&ix| pred(&tabs[ix]))
+            .position(|&ix| ix == active)
+            .unwrap_or(0)
+    };
+    [at(&|_| true), at(&|t| t.panes.len() > 1)]
+}
+
+/// One tab as the v2 session saves it: a single folder (the pane it sits in is the group
+/// holding it). The pre-v2 form is [`SessionTab`] (one or two folders), read only to migrate.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SessionTabV2 {
+    pub(crate) path: PathBuf,
+    /// Pinned tabs stay at the top of their pane and are spared by the pane's close-others.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) pinned: bool,
+    /// The name a pinned tab was given, shown instead of its folder's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) name: Option<String>,
+    /// Home was shown over this tab's folder, so it comes back on Home.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) home: bool,
+    /// Settings or the Recycle Bin was this tab's page, so the tab comes back as that page.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient::page"
+    )]
+    pub(crate) page: Option<SessionPage>,
+    /// The folders expanded in this tab's Details list (saved workspaces only).
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "lenient::expanded"
+    )]
+    pub(crate) expanded: Vec<String>,
+    /// Keys this version doesn't know: kept and written back as they were.
+    #[serde(flatten)]
+    pub(crate) other: serde_json::Map<String, serde_json::Value>,
+}
+
+/// One of a window's two fixed panes in the v2 session: its tabs and which one was active.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct SessionPaneGroup {
+    pub(crate) tabs: Vec<SessionTabV2>,
+    pub(crate) active: usize,
+    /// Keys this version doesn't know, kept and written back as they were.
+    #[serde(flatten)]
+    pub(crate) other: serde_json::Map<String, serde_json::Value>,
+}
+
+/// The tabs of one window. V2 saves `panes` (two fixed panes, each with its tabs) and leaves
+/// `tabs`/`active` empty; a pre-v2 file has only `tabs`, migrated by [`Session::pane_groups`].
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Session {
+    /// V2: the window's two panes. Empty in a pre-v2 file.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) panes: Vec<SessionPaneGroup>,
+    /// V2: which pane had the keyboard (0 left, 1 right).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub(crate) focused_pane: usize,
+    /// V2: the divider's width fraction for the left pane.
+    #[serde(default = "half", skip_serializing_if = "is_half")]
+    pub(crate) ratio: f32,
+    /// V2: synchronized browsing was on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) synced: bool,
+    /// Pre-v2 only: written empty now, read to migrate.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) tabs: Vec<SessionTab>,
     pub(crate) active: usize,
     /// The saved workspace the window showed (#269), so its name comes back with the tabs.
@@ -477,7 +582,11 @@ pub(crate) struct Session {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SessionWorkspace {
     pub(crate) name: String,
-    /// Indices into [`Session::tabs`].
+    /// V2: indices into each pane's tabs (`panes[side][ix]`). Pre-v2 files leave it empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) panes: Vec<Vec<usize>>,
+    /// Pre-v2 only: indices into [`Session::tabs`], read to migrate.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) tabs: Vec<usize>,
     /// Keys this version doesn't know, such as a later version's: kept and written back as they
     /// were, as [`Settings::other`] is.
@@ -499,7 +608,12 @@ pub(crate) struct SessionWindow {
 impl SessionWindow {
     /// The folder its first tab opens on; `None` for a window with nothing to restore.
     pub(crate) fn first_folder(&self) -> Option<&PathBuf> {
-        self.session.tabs.first().and_then(|t| t.panes.first())
+        self.session
+            .panes
+            .first()
+            .and_then(|g| g.tabs.first())
+            .map(|t| &t.path)
+            .or_else(|| self.session.tabs.first().and_then(|t| t.panes.first()))
     }
 
     /// Takes the unknown keys of the saved windows these were restored from. A window is matched
@@ -509,11 +623,13 @@ impl SessionWindow {
         let mut taken = vec![false; saved.len()];
         for window in windows {
             let shares_a_tab = |old: &Self| {
-                window
-                    .session
-                    .tabs
-                    .iter()
-                    .any(|tab| old.session.tabs.iter().any(|t| t.panes == tab.panes))
+                window.session.pane_groups().into_iter().flatten().any(|tab| {
+                    old.session
+                        .pane_groups()
+                        .into_iter()
+                        .flatten()
+                        .any(|t| t.path == tab.path)
+                })
             };
             let Some(ix) = (0..saved.len()).find(|&ix| !taken[ix] && shares_a_tab(&saved[ix]))
             else {
@@ -529,20 +645,140 @@ impl SessionWindow {
 }
 
 impl Session {
+    /// Whether this session is the v2 form (`panes` filled) rather than a pre-v2 file.
+    pub(crate) fn is_v2(&self) -> bool {
+        !self.panes.is_empty()
+    }
+
+    /// The two pane groups, migrated from the pre-v2 form when needed: the left group is each
+    /// old tab's first pane (with its pin, name, Home and page), the right group the old tabs'
+    /// second panes (never pinned: that side was the free side of a split). A group may be
+    /// empty here; callers that restore make it non-empty.
+    pub(crate) fn pane_groups(&self) -> [Vec<SessionTabV2>; 2] {
+        if self.is_v2() {
+            let mut groups: [Vec<SessionTabV2>; 2] = [Vec::new(), Vec::new()];
+            for (side, group) in self.panes.iter().take(2).map(|g| &g.tabs).enumerate() {
+                groups[side] = group.clone();
+            }
+            return groups;
+        }
+        migrated_groups(&self.tabs)
+    }
+
+    /// Which tab of each migrated group was active. Pre-v2: the old active tab's place in the
+    /// group its active side belongs to; the other group falls back to its first tab.
+    pub(crate) fn group_actives(&self) -> [usize; 2] {
+        if self.is_v2() {
+            let pick = |side: usize| {
+                self.panes
+                    .get(side)
+                    .map_or(0, |g| g.active.min(g.tabs.len().saturating_sub(1)))
+            };
+            return [pick(0), pick(1)];
+        }
+        legacy_group_actives(&self.tabs, self.active)
+    }
+
+    /// The migrated focused pane: the v2 file's, or the old active tab's active side.
+    pub(crate) fn migrated_focused(&self) -> usize {
+        if self.is_v2() {
+            self.focused_pane.min(1)
+        } else {
+            self.tabs
+                .get(self.active)
+                .map_or(0, |t| t.active_pane.min(1))
+        }
+    }
+
+    /// The migrated divider ratio: the old active tab's, or half.
+    pub(crate) fn migrated_ratio(&self) -> f32 {
+        if self.is_v2() {
+            self.ratio
+        } else {
+            self.tabs.get(self.active).map_or(0.5, |t| t.ratio)
+        }
+    }
+
+    /// The migrated synchronized-browsing flag: the old active tab's.
+    pub(crate) fn migrated_synced(&self) -> bool {
+        if self.is_v2() {
+            self.synced
+        } else {
+            self.tabs.get(self.active).is_some_and(|t| t.synced)
+        }
+    }
+
+    /// `shown`'s tab indices per migrated group. Pre-v2, an old tab's index lands in the left
+    /// group at its place among the kept tabs, and in the right group too when it was split.
+    pub(crate) fn migrated_workspace_indices(
+        &self,
+        shown: &SessionWorkspace,
+    ) -> [Vec<usize>; 2] {
+        if self.is_v2() {
+            let mut out: [Vec<usize>; 2] = [Vec::new(), Vec::new()];
+            for (side, group) in shown.panes.iter().take(2).enumerate() {
+                out[side] = group.clone();
+            }
+            return out;
+        }
+        let kept: Vec<usize> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| !t.panes.is_empty())
+            .map(|(ix, _)| ix)
+            .collect();
+        let mut out: [Vec<usize>; 2] = [Vec::new(), Vec::new()];
+        for &legacy in &shown.tabs {
+            if let Some(left) = kept.iter().position(|&i| i == legacy) {
+                out[0].push(left);
+            }
+            if self.tabs.get(legacy).is_some_and(|t| t.panes.len() > 1)
+                && let Some(right) = kept
+                    .iter()
+                    .filter(|&&i| self.tabs[i].panes.len() > 1)
+                    .position(|&i| i == legacy)
+            {
+                out[1].push(right);
+            }
+        }
+        out
+    }
+
     /// Takes the unknown keys `saved` had, when this session was built from the tabs on screen to
-    /// replace it: its own, each tab's from the first saved tab not yet taken on the same folders,
-    /// and the workspace's when it has the same name.
+    /// replace it: its own, each tab's from the first saved tab not yet taken on the same folder
+    /// in the same pane, and the workspace's when it has the same name. A pre-v2 `saved` has no
+    /// per-tab unknown keys to take (migration drops them).
     pub(crate) fn keep_unknown_keys_of(&mut self, saved: &Self) {
         keep_unknown_keys(&saved.other, &mut self.other);
-        let mut taken = vec![false; saved.tabs.len()];
-        for tab in &mut self.tabs {
-            let Some(ix) =
-                (0..saved.tabs.len()).find(|&ix| !taken[ix] && saved.tabs[ix].panes == tab.panes)
-            else {
-                continue;
-            };
-            taken[ix] = true;
-            tab.keep_unknown_keys_of(Some(&saved.tabs[ix]));
+        if !self.tabs.is_empty() && !saved.tabs.is_empty() {
+            let mut taken = vec![false; saved.tabs.len()];
+            for tab in &mut self.tabs {
+                let Some(ix) = (0..saved.tabs.len())
+                    .find(|&ix| !taken[ix] && saved.tabs[ix].panes == tab.panes)
+                else {
+                    continue;
+                };
+                taken[ix] = true;
+                tab.keep_unknown_keys_of(Some(&saved.tabs[ix]));
+            }
+        } else if saved.is_v2() {
+            for (side, group) in self.panes.iter_mut().enumerate() {
+                let Some(saved_group) = saved.panes.get(side) else {
+                    continue;
+                };
+                keep_unknown_keys(&saved_group.other, &mut group.other);
+                let mut taken = vec![false; saved_group.tabs.len()];
+                for tab in &mut group.tabs {
+                    let Some(ix) = (0..saved_group.tabs.len())
+                        .find(|&ix| !taken[ix] && saved_group.tabs[ix].path == tab.path)
+                    else {
+                        continue;
+                    };
+                    taken[ix] = true;
+                    tab.keep_unknown_keys_of(Some(&saved_group.tabs[ix]));
+                }
+            }
         }
         if let Some(workspace) = &mut self.workspace {
             workspace.keep_unknown_keys_of(
@@ -584,6 +820,8 @@ macro_rules! keeps_unknown_keys {
 
 keeps_unknown_keys!(
     SessionTab,
+    SessionTabV2,
+    SessionPaneGroup,
     SessionWorkspace,
     WindowPlace,
     PropertiesPlace,
@@ -2260,7 +2498,10 @@ impl Settings {
     /// Settings from before 0.7 kept one window's tabs (`session`) and the last placement: they
     /// become the one window of the last session.
     fn migrate_session(&mut self) {
-        if self.session_windows.is_empty() && !self.session.tabs.is_empty() {
+        if self.session_windows.is_empty()
+            && (!self.session.tabs.is_empty()
+                || self.session.panes.iter().any(|g| !g.tabs.is_empty()))
+        {
             self.session_windows = vec![SessionWindow {
                 session: self.session.clone(),
                 place: self.window.clone(),
@@ -2404,26 +2645,35 @@ impl Settings {
     /// whatever the start location is, as in a browser (#298). A tab pinned in two windows on the
     /// same folders comes back once, and none of them reopens Home over its folder.
     pub(crate) fn last_pinned_tabs(&self) -> Session {
-        let mut tabs: Vec<SessionTab> = Vec::new();
-        for tab in self
-            .last_windows()
-            .iter()
-            .flat_map(|w| w.session.tabs.iter())
-            .filter(|t| t.pinned)
-        {
-            if !tabs.iter().any(|t| t.panes == tab.panes) {
-                tabs.push(SessionTab {
-                    home: false,
-                    page: None,
-                    ..tab.clone()
-                });
+        // Per pane: a folder pinned in two windows (or both panes, separately) comes back
+        // once per pane, and none of them reopens Home over its folder.
+        let windows = self.last_windows();
+        let group = |side: usize| {
+            let mut tabs: Vec<SessionTabV2> = Vec::new();
+            let mut mine: Vec<SessionTabV2> = Vec::new();
+            for w in &windows {
+                mine.extend(w.session.pane_groups()[side].iter().cloned());
             }
-        }
+            for tab in mine.iter().filter(|t| t.pinned)
+            {
+                if !tabs.iter().any(|t| t.path == tab.path) {
+                    tabs.push(SessionTabV2 {
+                        home: false,
+                        page: None,
+                        ..tab.clone()
+                    });
+                }
+            }
+            SessionPaneGroup {
+                tabs,
+                active: 0,
+                other: serde_json::Map::new(),
+            }
+        };
         Session {
-            tabs,
-            active: 0,
+            panes: vec![group(0), group(1)],
             workspace: None,
-            other: serde_json::Map::new(),
+            ..Session::default()
         }
     }
 
@@ -2758,7 +3008,7 @@ mod tests {
             other: serde_json::Map::new(),
         };
         let window = |path: &str| SessionWindow {
-            session: Session {
+            session: Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
                 tabs: vec![tab(path)],
                 active: 0,
                 workspace: None,
@@ -3008,9 +3258,8 @@ mod tests {
             serde_json::json!([]),
             "recent folders are not exported"
         );
-        assert_eq!(
-            value["session"]["tabs"],
-            serde_json::json!([]),
+        assert!(
+            value["session"].get("tabs").is_none() && value["session"].get("panes").is_none(),
             "tabs are not exported"
         );
         assert_eq!(value["session_windows"], serde_json::json!([]));
@@ -3667,7 +3916,7 @@ mod tests {
                 ..ColumnWidths::default()
             },
             session_windows: vec![SessionWindow {
-                session: Session {
+                session: Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
                     tabs: vec![SessionTab {
                         panes: vec![PathBuf::from(r"C:\a")],
                         active_pane: 0,
@@ -3826,7 +4075,7 @@ mod tests {
             maximized: true,
             other: serde_json::Map::new(),
         };
-        let session = Session {
+        let session = Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
             tabs: vec![SessionTab {
                 panes: vec![PathBuf::from(r"D:\projects"), PathBuf::from(r"D:\notes")],
                 active_pane: 1,
@@ -3840,7 +4089,7 @@ mod tests {
                 other: serde_json::Map::new(),
             }],
             active: 0,
-            workspace: Some(SessionWorkspace {
+            workspace: Some(SessionWorkspace { panes: Vec::new(),
                 name: "Work".to_owned(),
                 tabs: vec![0],
                 other: serde_json::Map::new(),
@@ -4084,7 +4333,7 @@ mod tests {
             maximized: true,
             other: serde_json::Map::new(),
         };
-        let session = Session {
+        let session = Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
             tabs: vec![SessionTab {
                 panes: vec![p(r"D:\projects"), p(r"D:\notes")],
                 active_pane: 1,

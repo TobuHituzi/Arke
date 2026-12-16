@@ -17,7 +17,7 @@ fn restores_last_session_tabs(cx: &mut TestAppContext) {
         crate::explorer::bind_keys(cx);
         crate::workspace::bind_keys(cx);
     });
-    let session = Session {
+    let session = Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
         workspace: None,
         tabs: vec![
             SessionTab {
@@ -68,7 +68,7 @@ fn restores_last_session_tabs(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
-        assert_eq!(ws.active, 1, "last active tab should be restored");
+        assert_eq!(ws.active_ix(), 1, "last active tab should be restored");
         assert_eq!(
             ws.active_pane(),
             0,
@@ -86,10 +86,33 @@ fn restores_last_session_tabs(cx: &mut TestAppContext) {
                 Some(PathBuf::from(r"C:\t\two"))
             ]
         );
+        // The pre-v2 file migrated: first folders left (the pinned one first), second
+        // folders right; the snapshot is the v2 form of the same window.
+        let leaf = |path: &str, pinned: bool| crate::settings::SessionTabV2 {
+            path: PathBuf::from(path),
+            pinned,
+            name: None,
+            home: false,
+            page: None,
+            expanded: Vec::new(),
+            other: serde_json::Map::new(),
+        };
         assert_eq!(
             ws.session_snapshot(cx),
-            session,
-            "snapshot should match the restored session"
+            Session {
+                panes: vec![
+                    crate::settings::SessionPaneGroup { tabs: vec![leaf(r"C:\t", true), leaf(r"C:\t\one", false)], active: 1, other: serde_json::Map::new() },
+                    crate::settings::SessionPaneGroup { tabs: vec![leaf(r"C:\t\two", false)], active: 0, other: serde_json::Map::new() },
+                ],
+                focused_pane: 0,
+                ratio: 0.3,
+                synced: true,
+                tabs: Vec::new(),
+                active: 0,
+                workspace: None,
+                other: serde_json::Map::new(),
+            },
+            "snapshot should match the restored session, migrated"
         );
     });
 }
@@ -108,7 +131,7 @@ fn restores_home_from_the_last_session(cx: &mut TestAppContext) {
         crate::explorer::bind_keys(cx);
         crate::workspace::bind_keys(cx);
     });
-    let session = Session {
+    let session = Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
         workspace: None,
         tabs: vec![SessionTab {
             panes: vec![PathBuf::from(r"C:\t")],
@@ -149,7 +172,32 @@ fn restores_home_from_the_last_session(cx: &mut TestAppContext) {
         Some(rust_i18n::t!("home.title").into_owned()),
         "it opens on Home"
     );
-    assert_eq!(ws.update(cx, |ws, cx| ws.session_snapshot(cx)), session);
+    // Migrated: the right pane got its own tab on the same folder.
+    let leaf = |path: &str, home: bool| crate::settings::SessionTabV2 {
+        path: PathBuf::from(path),
+        pinned: false,
+        name: None,
+        home,
+        page: None,
+        expanded: Vec::new(),
+        other: serde_json::Map::new(),
+    };
+    assert_eq!(
+        ws.update(cx, |ws, cx| ws.session_snapshot(cx)),
+        Session {
+            panes: vec![
+                crate::settings::SessionPaneGroup { tabs: vec![leaf(r"C:\t", true)], active: 0, other: serde_json::Map::new() },
+                crate::settings::SessionPaneGroup { tabs: vec![leaf(r"C:\t", false)], active: 0, other: serde_json::Map::new() },
+            ],
+            focused_pane: 0,
+            ratio: 0.5,
+            synced: false,
+            tabs: Vec::new(),
+            active: 0,
+            workspace: None,
+            other: serde_json::Map::new(),
+        }
+    );
     // Back (the mouse button, over the sidebar) shows the folder under it, which the session no
     // longer marks as Home.
     cx.simulate_event(gpui::MouseUpEvent {
@@ -160,7 +208,7 @@ fn restores_home_from_the_last_session(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(shown_page(cx), None);
-    assert!(!ws.update(cx, |ws, cx| ws.session_snapshot(cx)).tabs[0].home);
+    assert!(!ws.update(cx, |ws, cx| ws.session_snapshot(cx)).panes[0].tabs[0].home);
 }
 
 /// Only the window created with the process start time is a cold start, and only once. Any other
@@ -191,7 +239,7 @@ fn the_cold_start_is_timed_on_the_tab_shown(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\a", 3);
     fs.insert_many(r"C:\b", 4);
-    let session = crate::settings::Session {
+    let session = crate::settings::Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
         workspace: None,
         tabs: vec![saved_tab(r"C:\a", false), saved_tab(r"C:\b", false)],
         active: 1,
@@ -220,7 +268,7 @@ fn the_cold_start_is_timed_on_the_tab_shown(cx: &mut TestAppContext) {
 fn a_folder_under_home_is_not_a_cold_start(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\a", 3);
-    let session = crate::settings::Session {
+    let session = crate::settings::Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
         workspace: None,
         tabs: vec![saved_tab(r"C:\a", true)],
         active: 0,
@@ -242,7 +290,7 @@ fn a_later_folder_is_not_the_cold_starts_listing(cx: &mut TestAppContext) {
     fs.insert_many(r"C:\a", 3);
     fs.insert_many(r"C:\b", 4);
     fs.hang(r"C:\a");
-    let session = crate::settings::Session {
+    let session = crate::settings::Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
         workspace: None,
         tabs: vec![saved_tab(r"C:\a", false)],
         active: 0,
@@ -273,7 +321,7 @@ fn a_later_folder_is_not_the_cold_starts_listing(cx: &mut TestAppContext) {
 fn a_window_opened_on_request_is_timed_from_the_request(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\a", 3);
-    let session = crate::settings::Session {
+    let session = crate::settings::Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
         workspace: None,
         tabs: vec![saved_tab(r"C:\a", false)],
         active: 0,

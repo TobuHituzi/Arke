@@ -50,8 +50,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
     Path(PathBuf),
-    /// Switch to an open tab
-    Tab(usize),
+    /// Switch to an open tab (pane, index in it)
+    Tab(usize, usize),
     /// Open a saved workspace by name
     Workspace(String),
     /// Run a command (`commands.rs` id)

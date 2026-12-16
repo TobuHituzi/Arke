@@ -21,12 +21,12 @@ use gpui::{
 };
 use rust_i18n::t;
 
-use super::{Tab, Workspace};
+use super::Workspace;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::Explorer;
 use crate::saved_workspaces::{SavedWorkspace, WorkspaceStore, clean_name};
-use crate::settings::SessionTab;
+use crate::settings::SessionTabV2;
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
 use crate::workspace::TooltipBelowExt as _;
@@ -84,65 +84,65 @@ pub(super) struct CompareState {
 impl Workspace {
     // --- Synchronized browsing ---
 
-    /// Turns synchronized browsing on or off. Not in a pinned tab: its panes keep their folders,
-    /// so there would be nothing to repeat.
-    pub(super) fn toggle_sync(&mut self, tab_ix: usize, cx: &mut Context<Self>) {
-        if let Some(tab) = self
-            .tabs
-            .get_mut(tab_ix)
-            .filter(|t| t.is_split() && !t.pinned)
-        {
-            tab.synced = !tab.synced;
-            // Start from where both panes are now.
-            for pane in &mut tab.panes {
-                pane.last = pane.view.read(cx).current_path().map(Path::to_path_buf);
-            }
-            cx.notify();
+    /// Turns synchronized browsing on or off (window-wide). Not while the focused pane's active
+    /// tab is pinned: it keeps its folder, so there would be nothing to repeat.
+    pub(super) fn toggle_sync(&mut self, cx: &mut Context<Self>) {
+        if self.panes[self.focused].active_tab().pinned {
+            return;
         }
+        self.synced = !self.synced;
+        // Start from where both panes are now.
+        for group in &mut self.panes {
+            let path = group.active_view().read(cx).current_path().map(Path::to_path_buf);
+            group.active_tab_mut().last = path;
+        }
+        cx.notify();
     }
 
-    /// A pane finished opening `path`. Ends a comparison, and with synchronized browsing repeats
-    /// the move in the other pane (only for moves the user made in the active pane, so the
-    /// repeated move doesn't bounce back).
+    /// A pane's tab finished opening `path`. Ends a comparison, and with synchronized browsing
+    /// repeats the move in the other pane (only for moves the user made in the focused pane's
+    /// active tab, so the repeated move doesn't bounce back).
     pub(super) fn pane_navigated(
         &mut self,
-        tab_ix: usize,
-        pane_ix: usize,
+        side: usize,
+        ix: usize,
         path: &Path,
         cx: &mut Context<Self>,
     ) {
-        let Some(tab) = self.tabs.get_mut(tab_ix) else {
-            return;
+        let (old, was_pinned) = {
+            let Some(tab) = self.panes[side].tabs.get_mut(ix) else {
+                return;
+            };
+            // The mark of "Open folders in Arke" (#285) holds only while this tab stays on its folder.
+            if tab
+                .early
+                .as_ref()
+                .is_some_and(|(early, _)| !crate::explorer::same_folder(early, path))
+            {
+                tab.early = None;
+            }
+            (tab.last.replace(path.to_path_buf()), tab.pinned)
         };
-        let Some(pane) = tab.panes.get_mut(pane_ix) else {
-            return;
-        };
-        // The mark of "Open folders in Arke" (#285) holds only while this side stays on its folder.
-        if pane
-            .early
-            .as_ref()
-            .is_some_and(|(early, _)| !crate::explorer::same_folder(early, path))
-        {
-            pane.early = None;
-        }
-        let old = pane.last.replace(path.to_path_buf());
         if old.as_deref() == Some(path) {
             // A refresh: the comparison picks the new listing up by itself.
             return;
         }
-        if tab.compare.take().is_some() {
-            for pane in &tab.panes {
-                pane.view.update(cx, |e, cx| e.set_compare(None, cx));
+        if self.compare.take().is_some() {
+            for group in &self.panes {
+                group.active_view().update(cx, |e, cx| e.set_compare(None, cx));
             }
             cx.notify();
         }
-        if !tab.synced || tab.pinned || !tab.is_split() || pane_ix != tab.active_pane {
+        if !self.synced
+            || was_pinned
+            || (side, ix) != (self.focused, self.panes[self.focused].active)
+        {
             return;
         }
         let Some(step) = old.and_then(|old| path_move(&old, path)) else {
             return;
         };
-        let other = tab.panes[1 - pane_ix.min(1)].view.clone();
+        let other = self.panes[1 - side].active_view().clone();
         let Some(base) = other.read(cx).current_path().map(Path::to_path_buf) else {
             return;
         };
@@ -174,44 +174,38 @@ impl Workspace {
 
     // --- Compare folders ---
 
-    pub(super) fn toggle_compare(&mut self, tab_ix: usize, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get_mut(tab_ix).filter(|t| t.is_split()) else {
-            return;
-        };
-        tab.compare = match tab.compare.take() {
+    pub(super) fn toggle_compare(&mut self, cx: &mut Context<Self>) {
+        self.compare = match self.compare.take() {
             Some(_) => None,
             None => Some(CompareState {
                 seen: None,
                 _task: None,
             }),
         };
-        for pane in &tab.panes {
-            pane.view.update(cx, |e, cx| e.set_compare(None, cx));
+        for group in &self.panes {
+            group.active_view().update(cx, |e, cx| e.set_compare(None, cx));
         }
         cx.notify();
     }
 
-    pub(super) fn select_differences(&mut self, tab_ix: usize, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get(tab_ix).filter(|t| t.compare.is_some()) else {
+    pub(super) fn select_differences(&mut self, cx: &mut Context<Self>) {
+        if self.compare.is_none() {
             return;
-        };
-        for pane in &tab.panes {
-            pane.view.update(cx, Explorer::select_compared);
+        }
+        for group in &self.panes {
+            group.active_view().update(cx, Explorer::select_compared);
         }
     }
 
-    /// Before paint: (re)runs the active tab's comparison once both listings are complete and
-    /// whenever either changes. The work happens on a background thread.
+    /// Before paint: (re)runs the comparison of the panes' active tabs once both listings are
+    /// complete and whenever either changes. The work happens on a background thread.
     pub(super) fn refresh_compare(&mut self, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get(self.active) else {
-            return;
-        };
-        if tab.compare.is_none() || !tab.is_split() {
+        if self.compare.is_none() {
             return;
         }
-        let listing = |ix: usize| {
-            tab.panes[ix]
-                .view
+        let listing = |side: usize| {
+            self.panes[side]
+                .active_view()
                 .read(cx)
                 .model
                 .as_ref()
@@ -222,9 +216,11 @@ impl Workspace {
             return;
         };
         let key = [left_key, right_key];
-        let id = tab.id;
-        let views = [tab.panes[0].view.clone(), tab.panes[1].view.clone()];
-        if tab.compare.as_ref().is_some_and(|c| c.seen == Some(key)) {
+        let views = [
+            self.panes[0].active_view().clone(),
+            self.panes[1].active_view().clone(),
+        ];
+        if self.compare.as_ref().is_some_and(|c| c.seen == Some(key)) {
             return;
         }
         let work = cx
@@ -233,13 +229,10 @@ impl Workspace {
         let task = cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
-                // Still comparing the same listings?
-                let current = this
-                    .tabs
-                    .iter()
-                    .find(|t| t.id == id)
-                    .and_then(|t| t.compare.as_ref())
-                    .is_some_and(|c| c.seen == Some(key));
+                // Still comparing the same listings in the same tabs?
+                let current = (this.panes[0].active_view() == &views[0]
+                    && this.panes[1].active_view() == &views[1])
+                    && this.compare.as_ref().is_some_and(|c| c.seen == Some(key));
                 if !current {
                     return;
                 }
@@ -248,7 +241,7 @@ impl Workspace {
                 right.update(cx, |e, cx| e.set_compare(Some(Arc::new(result.right)), cx));
             });
         });
-        self.tabs[self.active].compare = Some(CompareState {
+        self.compare = Some(CompareState {
             seen: Some(key),
             _task: Some(task),
         });
@@ -263,9 +256,9 @@ impl Workspace {
             return;
         }
         let snapshot = self.workspace_snapshot(cx);
-        let base = self.name_from_tabs(snapshot.tabs.len(), cx);
-        let panel =
-            cx.new(|cx| WorkspacesPanel::new(snapshot.tabs, snapshot.active, &base, window, cx));
+        let count: usize = snapshot.panes.iter().map(|g| g.tabs.len()).sum();
+        let base = self.name_from_tabs(count, cx);
+        let panel = cx.new(|cx| WorkspacesPanel::new(snapshot, &base, window, cx));
         let events = cx.subscribe_in(&panel, window, |this, panel, event, window, cx| {
             if let PanelEvent::Renamed { from, to } = event {
                 // The panel stays open; the name shown beside the tabs follows.
@@ -283,13 +276,21 @@ impl Workspace {
                 PanelEvent::Saved(name) => {
                     this.saved.shown = Some(ShownWorkspace {
                         name: name.clone(),
-                        tabs: this.tabs.iter().map(|t| t.id).collect(),
+                        tabs: this
+                            .panes
+                            .iter()
+                            .flat_map(|g| g.tabs.iter().map(|t| t.id))
+                            .collect(),
                     });
                 }
                 PanelEvent::Updated(before) => {
                     this.saved.shown = Some(ShownWorkspace {
                         name: before.name.clone(),
-                        tabs: this.tabs.iter().map(|t| t.id).collect(),
+                        tabs: this
+                            .panes
+                            .iter()
+                            .flat_map(|g| g.tabs.iter().map(|t| t.id))
+                            .collect(),
                     });
                     this.offer_update_undo(before.clone(), cx);
                 }
@@ -358,12 +359,13 @@ impl Workspace {
     /// when no tab has a title.
     fn name_from_tabs(&self, count: usize, cx: &App) -> String {
         let tab = self
-            .tabs
+            .panes
             .iter()
+            .flat_map(|g| g.tabs.iter())
             .find(|t| !t.pinned)
-            .or_else(|| self.tabs.first());
+            .or_else(|| self.panes[0].tabs.first());
         let title = tab.map(|tab| {
-            let view = tab.view();
+            let view = &tab.view;
             tab.name
                 .clone()
                 .filter(|_| tab.pinned)
@@ -382,9 +384,9 @@ impl Workspace {
         }
     }
 
-    /// Opens the saved workspace `name`: its tabs replace the open ones, except pinned tabs,
-    /// which stay (a pinned tab the workspace also has isn't opened twice). The replaced tabs can
-    /// be brought back with Ctrl+Shift+T.
+    /// Opens the saved workspace `name`: its tabs replace the open ones in each pane, except
+    /// pinned tabs, which stay (a pinned tab the workspace also has in that pane isn't opened
+    /// twice). The replaced tabs can be brought back with Ctrl+Shift+T.
     pub(crate) fn open_saved_workspace(
         &mut self,
         name: &str,
@@ -396,105 +398,114 @@ impl Workspace {
             .workspaces()
             .get(name)
             .cloned();
-        let Some(saved) = saved.filter(|w| !w.tabs.is_empty()) else {
+        let Some(saved) = saved else {
             return;
         };
+        let groups = saved.pane_groups();
+        if groups.iter().all(Vec::is_empty) {
+            return;
+        }
         let replaced: Vec<u64> = self
-            .tabs
+            .panes
             .iter()
+            .flat_map(|g| g.tabs.iter())
             .filter(|t| !t.pinned)
             .map(|t| t.id)
             .collect();
-        let pinned: Vec<(u64, Vec<PathBuf>)> = self
-            .tabs
-            .iter()
-            .filter(|t| t.pinned)
-            .map(|t| (t.id, tab_paths(t, cx)))
-            .collect();
-        let mut active = None;
-        let mut first = None;
-        let mut opened = Vec::with_capacity(saved.tabs.len());
-        for (ix, tab) in saved.tabs.iter().enumerate() {
-            // The same folders in another spelling (`C:\Work` and `c:\work\`) are the same tab.
-            let already = tab
-                .pinned
-                .then(|| {
-                    pinned.iter().find(|(_, p)| {
-                        p.len() == tab.panes.len()
-                            && p.iter()
-                                .zip(&tab.panes)
-                                .all(|(a, b)| crate::explorer::same_folder(a, b))
-                    })
+        let pinned: [Vec<(u64, PathBuf)>; 2] = [0, 1].map(|side| {
+            self.panes[side]
+                .tabs
+                .iter()
+                .filter(|t| t.pinned)
+                .filter_map(|t| {
+                    t.view
+                        .read(cx)
+                        .display_path()
+                        .map(|path| (t.id, path.to_path_buf()))
                 })
-                .flatten();
-            let id = match already {
-                Some((id, _)) => *id,
-                None => match self.open_saved_tab(tab, window, cx) {
-                    Some(id) => id,
-                    None => continue,
-                },
-            };
-            first.get_or_insert(id);
-            opened.push(id);
-            if ix == saved.active {
-                active = Some(id);
+                .collect()
+        });
+        let mut opened: Vec<u64> = Vec::new();
+        let mut first: Option<u64> = None;
+        let mut active: Option<u64> = None;
+        let actives = saved.group_actives();
+        let focused_side = saved.migrated_focused();
+        for side in 0..2 {
+            for (ix, tab) in groups[side].iter().enumerate() {
+                // The same folder in another spelling (`C:\Work` and `c:\work\`) is the same tab.
+                let already = tab.pinned.then(|| {
+                    pinned[side]
+                        .iter()
+                        .find(|(_, path)| crate::explorer::same_folder(path, &tab.path))
+                }).flatten();
+                let id = match already {
+                    Some((id, _)) => *id,
+                    None => match self.open_saved_tab(side, tab, window, cx) {
+                        Some(id) => id,
+                        None => continue,
+                    },
+                };
+                first.get_or_insert(id);
+                opened.push(id);
+                if side == focused_side && ix == actives[side] {
+                    active = Some(id);
+                }
             }
         }
         // Close the replaced tabs from the back so indices stay valid.
-        for ix in (0..self.tabs.len()).rev() {
-            if replaced.contains(&self.tabs[ix].id) {
-                self.remember_closed(ix, cx);
-                self.tabs.remove(ix);
+        for side in 0..2 {
+            for ix in (0..self.panes[side].tabs.len()).rev() {
+                if replaced.contains(&self.panes[side].tabs[ix].id) {
+                    self.remember_closed(side, ix, cx);
+                    self.panes[side].tabs.remove(ix);
+                }
+            }
+        }
+        // A pane the workspace left empty (it had no tabs for it) keeps a home tab.
+        for side in 0..2 {
+            if self.panes[side].tabs.is_empty() {
+                let at = self.insert_tab(side, super::home(), 0, false, window, cx);
+                let _ = at;
+                self.panes[side].active = 0;
             }
         }
         self.keep_pins_first();
         self.saved.shown = (!opened.is_empty()).then(|| ShownWorkspace {
             name: saved.name.clone(),
-            tabs: opened,
+            tabs: opened.clone(),
         });
         let active = active.or(first);
-        self.active = self
-            .tabs
-            .iter()
-            .position(|t| Some(t.id) == active)
-            .unwrap_or(0);
+        if let Some(id) = active
+            && let Some((side, ix)) = self.find_tab(id)
+        {
+            self.panes[side].active = ix;
+            self.focused = side;
+        }
         self.focus_active(window, cx);
         cx.notify();
     }
 
-    /// Opens one saved tab at the end; returns its id.
+    /// Opens one saved tab at the end of pane `side`; returns its id.
     fn open_saved_tab(
         &mut self,
-        saved: &SessionTab,
+        side: usize,
+        saved: &SessionTabV2,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
-        let first = saved.panes.first()?.clone();
-        let at = self.tabs.len();
-        let ix = self.insert_tab(first, at, false, window, cx);
-        if let Some(second) = saved.panes.get(1) {
-            self.split(ix, second.clone(), window, cx);
-        }
-        let tab = self.tabs.get_mut(ix)?;
-        if tab.is_split() {
-            tab.active_pane = saved.active_pane.min(1);
-            tab.ratio = saved.ratio.clamp(0.2, 0.8);
-            tab.synced = saved.synced;
-        }
+        let at = self.panes[side].tabs.len();
+        let ix = self.insert_tab(side, saved.path.clone(), at, false, window, cx);
+        let tab = self.panes[side].tabs.get_mut(ix)?;
         tab.pinned = saved.pinned;
         tab.name = saved.name.clone().filter(|_| saved.pinned);
-        // The folders that were expanded in each side's list open again once it is listed (#760).
-        for (pane, (path, names)) in tab
-            .panes
-            .iter()
-            .zip(saved.panes.iter().zip(&saved.expanded))
-        {
-            if !names.is_empty() {
-                pane.view
-                    .update(cx, |e, _| e.restore_expanded(path.clone(), names));
-            }
+        let id = tab.id;
+        // The folders that were expanded in the tab's list open again once it is listed (#760).
+        if !saved.expanded.is_empty() {
+            let path = saved.path.clone();
+            let names = saved.expanded.clone();
+            tab.view.update(cx, |e, _| e.restore_expanded(path, &names));
         }
-        Some(tab.id)
+        Some(id)
     }
 }
 
@@ -516,14 +527,6 @@ fn find_subfolder(
         dir.push(&*found.name);
     }
     Some(dir)
-}
-
-/// Folder of each pane of a tab.
-fn tab_paths(tab: &Tab, cx: &App) -> Vec<PathBuf> {
-    tab.panes
-        .iter()
-        .filter_map(|p| p.view.read(cx).display_path().map(Path::to_path_buf))
-        .collect()
 }
 
 /// The saved workspace a window shows (#269): opened from it, or saved as it last.
@@ -555,7 +558,12 @@ impl Workspace {
     /// is still saved.
     pub(super) fn shown_workspace_name(&self, cx: &mut App) -> Option<String> {
         let shown = self.saved.shown.as_ref()?;
-        if !self.tabs.iter().any(|t| shown.tabs.contains(&t.id)) {
+        if !self
+            .panes
+            .iter()
+            .flat_map(|g| g.tabs.iter())
+            .any(|t| shown.tabs.contains(&t.id))
+        {
             return None;
         }
         let store = WorkspaceStore::global(cx);
@@ -646,9 +654,8 @@ pub(crate) enum PanelEvent {
 /// and edits the list itself; only opening one, and Undo after updating or deleting one, go back
 /// to the window.
 pub(crate) struct WorkspacesPanel {
-    /// The open tabs when the panel opened (it is modal, so they can't change meanwhile).
-    tabs: Vec<SessionTab>,
-    active: usize,
+    /// The open panes when the panel opened (it is modal, so they can't change meanwhile).
+    session: crate::settings::Session,
     name: Entity<TextInput>,
     /// The dialog's own focus, which keeps Tab inside it (#795).
     focus: gpui::FocusHandle,
@@ -665,10 +672,7 @@ impl EventEmitter<PanelEvent> for WorkspacesPanel {}
 
 impl WorkspacesPanel {
     /// `base`: the name offered for the open tabs, made free of the saved ones' names.
-    fn new(
-        tabs: Vec<SessionTab>,
-        active: usize,
-        base: &str,
+    fn new(session: crate::settings::Session, base: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -696,8 +700,7 @@ impl WorkspacesPanel {
         let mut subscriptions = crate::redraw::follow(crate::redraw::Stores::WORKSPACES, cx);
         subscriptions.push(events);
         Self {
-            tabs,
-            active,
+            session,
             name,
             focus: cx.focus_handle(),
             error: None,
@@ -718,9 +721,17 @@ impl WorkspacesPanel {
 
     fn save(&mut self, cx: &mut Context<Self>) {
         let name = self.name.read(cx).committed_text();
-        let (tabs, active) = (self.tabs.clone(), self.active);
+        let session = self.session.clone();
         let result = WorkspaceStore::global(cx).update(cx, |store, cx| {
-            store.update(|w| w.save(&name, tabs, active), cx)
+            store.update(|w| {
+                w.save(
+                    &name,
+                    session.panes.clone(),
+                    session.focused_pane,
+                    session.ratio,
+                    session.synced,
+                )
+            }, cx)
         });
         match result {
             Ok(name) => cx.emit(PanelEvent::Saved(name)),
@@ -783,11 +794,19 @@ impl WorkspacesPanel {
     /// and its place in the list (#445). Only when asked: a workspace is a starting point that
     /// stays as saved. Undo is offered on the toast, as for deleting.
     fn update_with_tabs(&mut self, name: &str, cx: &mut Context<Self>) {
-        let (tabs, active) = (self.tabs.clone(), self.active);
+        let session = self.session.clone();
         let before = WorkspaceStore::global(cx).update(cx, |store, cx| {
             let before = store.workspaces().get(name).cloned()?;
             store
-                .update(|w| w.save(&before.name, tabs, active), cx)
+                .update(|w| {
+                    w.save(
+                        &before.name,
+                        session.panes.clone(),
+                        session.focused_pane,
+                        session.ratio,
+                        session.synced,
+                    )
+                }, cx)
                 .ok()?;
             Some(before)
         });
@@ -832,11 +851,13 @@ impl WorkspacesPanel {
         let update = saved.name.clone();
         let rename = saved.name.clone();
         let delete = saved.name.clone();
-        let panes: usize = saved.tabs.iter().map(|t| t.panes.len()).sum();
-        let detail = if panes > saved.tabs.len() {
-            tn!("workspaces.tabs_split", saved.tabs.len(), panes = panes).into_owned()
+        let groups = saved.pane_groups();
+        let tabs: usize = groups[0].len();
+        let panes: usize = groups.iter().map(Vec::len).sum();
+        let detail = if !groups[1].is_empty() {
+            tn!("workspaces.tabs_split", tabs, panes = panes).into_owned()
         } else {
-            tn!("workspaces.tabs", saved.tabs.len()).into_owned()
+            tn!("workspaces.tabs", panes).into_owned()
         };
         let spoken = (saved.name.clone(), detail.clone());
         div()

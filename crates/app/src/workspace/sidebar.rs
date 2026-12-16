@@ -96,23 +96,23 @@ pub(super) enum SidebarAction {
         to: gpui::EntityId,
         loc: arke_core::Location,
     },
-    CloseTab(usize),
-    DuplicateTab(usize),
-    CloseOtherTabs(usize),
-    CloseAllTabs,
-    /// Closes the unpinned tabs after this one (to its right, or below it in the vertical list).
-    CloseTabsAfter(usize),
-    /// Closes the tabs showing a folder an earlier tab shows (#440).
-    CloseDuplicateTabs,
+    /// (pane, index in it) for the tab actions below.
+    CloseTab(usize, usize),
+    DuplicateTab(usize, usize),
+    CloseOtherTabs(usize, usize),
+    /// Close a pane's unpinned tabs (the pane is the argument).
+    CloseAllTabs(usize),
+    /// Closes the unpinned tabs after this one in its pane (to its right).
+    CloseTabsAfter(usize, usize),
+    /// Closes the pane's tabs showing a folder an earlier tab in it shows (#440); the pane is
+    /// the argument.
+    CloseDuplicateTabs(usize),
     /// Names a pinned tab in place.
-    RenameTab(usize),
-    TogglePinTab(usize),
+    RenameTab(usize, usize),
+    TogglePinTab(usize, usize),
     ReopenClosedTab,
-    Unsplit(usize),
-    /// Close a split tab's active side (Ctrl+W).
-    CloseSide(usize),
-    /// A tab picked in the title row's "All tabs" list (tabs in the title bar).
-    SwitchToTab(usize),
+    /// A tab picked in the "All tabs" list (tabs in the title bar).
+    SwitchToTab(usize, usize),
     /// A new tab, from the "All tabs" list when the title row had no room for "+".
     NewTab,
     /// The Workspaces panel, from the "All tabs" list when the title row had no room for its
@@ -283,8 +283,10 @@ pub(super) struct TabRow {
     /// The page over the active pane, whose icon the tab shows instead of a folder's.
     pub(super) page: Option<Icon>,
     pub(super) pinned: bool,
-    /// The side of a split tab that has the keyboard.
-    pub(super) active_pane: usize,
+    /// Which of the window's two panes this tab is in.
+    pub(super) side: usize,
+    /// Its index in that pane.
+    pub(super) ix: usize,
     /// The full path of its folders, on hover (`Workspace::tip_of`).
     pub(super) tip: Option<String>,
     /// The serial of the flash it plays when asked for again in the background.
@@ -345,10 +347,12 @@ impl TabRow {
 #[derive(Clone, Default)]
 pub(super) struct TabsSnapshot {
     pub(super) rows: Vec<TabRow>,
-    /// The active tab.
+    /// Row index (into `rows`) of the focused pane's active tab.
     pub(super) active: usize,
-    /// The tab being dragged (`TabDrag::tab`).
-    pub(super) dragged: Option<usize>,
+    /// The focused pane (0 left, 1 right).
+    pub(super) focused: usize,
+    /// The tab being dragged (`TabDrag::tab`): its pane and index in it.
+    pub(super) dragged: Option<(usize, usize)>,
     /// The tabs' slides (`TabDrag::tabs`).
     pub(super) reorder: Rc<crate::reorder::Reorder<u64>>,
     /// Where the tabs are drawn (`Workspace::tab_layout`).
@@ -359,6 +363,7 @@ impl PartialEq for TabsSnapshot {
     fn eq(&self, other: &Self) -> bool {
         self.rows == other.rows
             && self.active == other.active
+            && self.focused == other.focused
             && self.dragged == other.dragged
             && Rc::ptr_eq(&self.reorder, &other.reorder)
             && Rc::ptr_eq(&self.layout, &other.layout)
@@ -870,50 +875,42 @@ impl Workspace {
 impl Workspace {
     /// A tab row's element id, keyed by the tab's identity rather than its place: GPUI keeps the
     /// hover and tooltip state per id, so a place-based id left a moved tab with the tooltip of
-    /// the tab that used to sit there.
+    /// the tab that used to sit there. `ix` is in the focused pane.
     #[cfg(test)]
     pub(crate) fn tab_row_id(&self, ix: usize) -> gpui::ElementId {
-        ("tab", self.tabs.get(ix).map_or(u64::MAX, |t| t.id)).into()
+        (
+            "tab",
+            self.panes[self.focused]
+                .tabs
+                .get(ix)
+                .map_or(u64::MAX, |t| t.id),
+        )
+            .into()
     }
 
-    /// What a tab shows on hover: the full path of its folder (one line per side of a split
-    /// tab); a page's own name for Home, Settings and the like.
+    /// What a tab shows on hover: the full path of its folder; a page's own name for Home,
+    /// Settings and the like. `ix` is in the focused pane.
     #[cfg(test)]
     pub(crate) fn tab_tip(&self, ix: usize, cx: &App) -> Option<String> {
-        let tab = self.tabs.get(ix)?;
-        Self::tip_of(tab, &self.pane_pages(tab), cx)
+        let tab = self.panes[self.focused].tabs.get(ix)?;
+        let page = self.page_title(tab.view.entity_id());
+        Self::tip_of(tab, &page, cx)
     }
 
-    /// The page over each of `tab`'s panes, as [`Self::page_title`] gives it. A tab's row asks
-    /// for them once, for its titles, its tooltip and its icon.
-    fn pane_pages(&self, tab: &Tab) -> Vec<Option<(String, Icon)>> {
-        tab.panes
-            .iter()
-            .map(|p| self.page_title(p.view.entity_id()))
-            .collect()
-    }
-
-    /// [`Self::tab_tip`] from `pages`, the [`Self::pane_pages`] of `tab`.
-    fn tip_of(tab: &Tab, pages: &[Option<(String, Icon)>], cx: &App) -> Option<String> {
-        let lines: Vec<String> = tab
-            .panes
-            .iter()
-            .zip(pages)
-            .filter_map(|(p, page)| match page {
-                Some((title, _)) => Some(title.clone()),
-                None => p
-                    .view
-                    .read(cx)
-                    .display_path()
-                    .map(|path| path.display().to_string()),
-            })
-            .collect();
-        (!lines.is_empty()).then(|| {
-            lines.join(
-                "
-",
-            )
-        })
+    /// [`Self::tab_tip`] for one tab, given the page over it.
+    fn tip_of(
+        tab: &Tab,
+        page: &Option<(String, Icon)>,
+        cx: &App,
+    ) -> Option<String> {
+        match page {
+            Some((title, _)) => Some(title.clone()),
+            None => tab
+                .view
+                .read(cx)
+                .display_path()
+                .map(|path| path.display().to_string()),
+        }
     }
 }
 
@@ -926,46 +923,40 @@ impl Workspace {
     /// What the sidebar draws from the window's state this frame: the pages over the active tab,
     /// the active pane, the tabs. The sidebar redraws only when it changed.
     pub(super) fn sidebar_props(&self, cx: &mut App) -> SidebarProps {
-        let mut rows = Vec::with_capacity(self.tabs.len());
-        for (ix, tab) in self.tabs.iter().enumerate() {
-            // Tabs showing Home, Settings or the Recycle Bin use that page's name and icon.
-            let pages = self.pane_pages(tab);
-            let mut titles: Vec<SharedString> = tab
-                .panes
-                .iter()
-                .zip(&pages)
-                .map(|(p, page)| {
-                    page.as_ref().map_or_else(
-                        || p.view.read(cx).tab_title(),
-                        |(title, _)| title.clone().into(),
-                    )
-                })
-                .collect();
-            // A pinned tab's own name takes the place of its folder's.
-            if let Some(name) = Self::own_name(tab)
-                && let [only] = titles.as_mut_slice()
-                && pages.first().is_some_and(Option::is_none)
-            {
-                *only = name.to_owned().into();
+        let total: usize = self.panes.iter().map(|g| g.tabs.len()).sum();
+        let mut rows = Vec::with_capacity(total);
+        for side in 0..2 {
+            for (ix, tab) in self.panes[side].tabs.iter().enumerate() {
+                // Tabs showing Home, Settings or the Recycle Bin use that page's name and icon.
+                let page_title = self.page_title(tab.view.entity_id());
+                let title: SharedString = match &page_title {
+                    Some((title, _)) => title.clone().into(),
+                    None => match Self::own_name(tab) {
+                        Some(name) => name.to_owned().into(),
+                        None => tab.view.read(cx).tab_title(),
+                    },
+                };
+                rows.push(TabRow {
+                    id: tab.id,
+                    side,
+                    ix,
+                    page: page_title.as_ref().map(|&(_, icon)| icon),
+                    tip: Self::tip_of(tab, &page_title, cx),
+                    titles: vec![title],
+                    pinned: tab.pinned,
+                    flash: self.tab_flash(side, ix),
+                    drop_folder: self.tab_drop_folder(side, ix, cx),
+                    view: tab.view.downgrade(),
+                });
             }
-            rows.push(TabRow {
-                id: tab.id,
-                page: pages
-                    .get(tab.active_pane)
-                    .and_then(Option::as_ref)
-                    .map(|&(_, icon)| icon),
-                tip: Self::tip_of(tab, &pages, cx),
-                titles,
-                pinned: tab.pinned,
-                active_pane: tab.active_pane,
-                flash: self.tab_flash(ix),
-                drop_folder: self.tab_drop_folder(ix, cx),
-                view: tab.view().downgrade(),
-            });
         }
         let tabs = TabsSnapshot {
+            active: rows
+                .iter()
+                .position(|r| r.side == self.focused && r.ix == self.active_ix())
+                .unwrap_or(0),
+            focused: self.focused,
             rows,
-            active: self.active,
             dragged: self.tab_drag.tab,
             reorder: Rc::clone(&self.tab_drag.tabs),
             layout: Rc::clone(&self.tab_layout),
@@ -1158,7 +1149,8 @@ mod tab_row_tests {
                 .collect(),
             page: None,
             pinned,
-            active_pane: 0,
+            side: 0,
+            ix: 0,
             tip: tip.map(str::to_owned),
             flash: None,
             drop_folder: None,

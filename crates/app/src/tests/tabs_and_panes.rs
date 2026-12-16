@@ -19,7 +19,7 @@ fn tabs_open_switch_and_close(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
-        assert_eq!(ws.active, 1);
+        assert_eq!(ws.active_ix(), 1);
         assert_eq!(
             tab_paths(ws, cx),
             [Some(PathBuf::from(r"C:\t")), Some(PathBuf::from(r"C:\t"))]
@@ -29,12 +29,12 @@ fn tabs_open_switch_and_close(cx: &mut TestAppContext) {
     // Back to the first tab; Ctrl+Enter opens two to its right.
     cx.simulate_keystrokes("ctrl-1");
     cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, _| ws.active), 0);
+    assert_eq!(ws.update(cx, |ws, _| ws.active_ix()), 0);
     cx.simulate_keystrokes("down down");
     cx.dispatch_action(OpenInNewTab);
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
-        assert_eq!(ws.active, 1);
+        assert_eq!(ws.active_ix(), 1);
         assert_eq!(tab_paths(ws, cx)[1], Some(PathBuf::from(r"C:\t\two")));
         assert_eq!(tab_paths(ws, cx).len(), 3);
     });
@@ -51,7 +51,7 @@ fn tabs_open_switch_and_close(cx: &mut TestAppContext) {
         assert_eq!(tab_paths(ws, cx).len(), 4);
         assert_eq!(tab_paths(ws, cx)[1], Some(PathBuf::from(r"C:\t\one")));
         // The new tab is inserted before, shifting the current tab right by one.
-        assert_eq!(ws.active, 2);
+        assert_eq!(ws.active_ix(), 2);
     });
 
     cx.dispatch_action(CloseTab);
@@ -122,7 +122,7 @@ fn ctrl_t_opens_typed_paths_recent_folders_and_splits(cx: &mut TestAppContext) {
             panes[1].read(cx).display_path(),
             Some(Path::new(r"C:\t\two"))
         );
-        assert_eq!(tab_paths(ws, cx).len(), 2, "no extra tab should open");
+        assert_eq!(tab_paths(ws, cx), [Some(PathBuf::from(r"C:\t\two"))], "no extra tab should open");
     });
 }
 
@@ -256,13 +256,12 @@ fn split_panes_copy_to_the_other_side_and_switch_with_tab(cx: &mut TestAppContex
     let left = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &left, "load", loaded(r"C:\t\one"));
 
-    // Split: the right side opens the same folder, then goes to two.
-    left.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
-    cx.run_until_parked();
+    // The right pane is always there, opening the same folder; send it to two and focus it.
     let right = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
     right.update(cx, |e, cx| {
         e.navigate(PathBuf::from(r"C:\t\two"), NavKind::New, cx);
     });
+    ws.update_in(cx, |ws, window, cx| ws.activate_side(1, window, cx));
     wait_until(cx, &right, "load", loaded(r"C:\t\two"));
     // Render once so each pane learns the other side's folder.
     cx.run_until_parked();
@@ -286,23 +285,21 @@ fn split_panes_copy_to_the_other_side_and_switch_with_tab(cx: &mut TestAppContex
         other => panic!("expected a copy, got {other:?}"),
     }
 
-    // Unsplit: the other side closes, as a closed tab would (#796) ...
+    // The split toggle closes the other pane's active tab: the pane stays, with a home tab
+    // in its place (#796's unsplit, in the always-two-panes model) ...
     left.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
-        assert_eq!(ws.pane_views().len(), 1);
+        assert_eq!(ws.pane_views().len(), 2, "both panes stay");
         assert_eq!(tab_paths(ws, cx), [Some(PathBuf::from(r"C:\t\one"))]);
     });
-    // ... and Ctrl+Shift+T brings it back as a tab of its own, after the one it was in.
+    // ... and Ctrl+Shift+T brings it back in its pane.
     cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(
-            tab_paths(ws, cx),
-            [
-                Some(PathBuf::from(r"C:\t\one")),
-                Some(PathBuf::from(r"C:\t\two"))
-            ]
+            ws.pane_views()[1].read(cx).display_path(),
+            Some(Path::new(r"C:\t\two"))
         );
     });
 }
@@ -336,7 +333,7 @@ fn reopen_duplicate_and_close_other_tabs(cx: &mut TestAppContext) {
         paths(cx),
         [Some(p(r"C:\t")), Some(p(r"C:\t\one")), Some(p(r"C:\t\two"))]
     );
-    assert_eq!(ws.update(cx, |ws, _| ws.active), 1);
+    assert_eq!(ws.update(cx, |ws, _| ws.active_ix()), 1);
 
     // Duplicate opens next to it.
     ws.update_in(cx, |ws, window, cx| ws.duplicate_tab(2, window, cx));
@@ -439,7 +436,7 @@ fn ctrl_double_click_opens_a_folder_in_a_new_tab(cx: &mut TestAppContext) {
                 Some(PathBuf::from(r"C:\t\one"))
             ]
         );
-        assert_eq!(ws.active, 0, "in the background");
+        assert_eq!(ws.active_ix(), 0, "in the background");
     });
     assert_eq!(view.update(cx, |v, _| selected_names(v)), ["one"]);
     assert!(view.update(cx, |v, _| loaded(r"C:\t")(v)), "this tab stays");
@@ -453,7 +450,7 @@ fn ctrl_double_click_opens_a_folder_in_a_new_tab(cx: &mut TestAppContext) {
     ws.update(cx, |ws, cx| {
         assert_eq!(tab_paths(ws, cx).len(), 3);
         assert_eq!(
-            tab_paths(ws, cx)[ws.active],
+            tab_paths(ws, cx)[ws.active_ix()],
             Some(PathBuf::from(r"C:\t\two"))
         );
     });

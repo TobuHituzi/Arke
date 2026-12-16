@@ -2,7 +2,7 @@
 //! window's (`session.rs`), and its place once moving or resizing settles. Restoring them is in
 //! `workspace.rs` (`restore_tabs`, `start_from_settings`).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use gpui::{App, Context, Subscription, Window};
 
@@ -30,10 +30,14 @@ impl SessionSave {
 }
 
 impl Workspace {
-    /// The Settings or Recycle Bin page tab `ix` shows, which it comes back as (#598).
-    pub(super) fn tab_page(&self, ix: usize) -> Option<crate::settings::SessionPage> {
+    /// The Settings or Recycle Bin page tab `(side, ix)` shows, which it comes back as (#598).
+    pub(super) fn tab_page(
+        &self,
+        side: usize,
+        ix: usize,
+    ) -> Option<crate::settings::SessionPage> {
         use crate::settings::SessionPage;
-        let here = |owner: &super::pages::Owner| self.tab_of(owner) == Some(ix);
+        let here = |owner: &super::pages::Owner| self.tab_of(owner) == Some((side, ix));
         if self.pages.settings.as_ref().is_some_and(|p| here(&p.owner)) {
             Some(SessionPage::Settings)
         } else if self.pages.recycle.as_ref().is_some_and(|p| here(&p.owner)) {
@@ -54,63 +58,65 @@ impl Workspace {
         self.snapshot(true, cx)
     }
 
-    /// This window's tabs; `expanded`: with each pane's expanded folders.
+    /// This window's pane groups; `expanded`: with each tab's expanded folders.
     fn snapshot(&self, expanded: bool, cx: &App) -> crate::settings::Session {
         let shown = self.saved.shown();
-        let mut tabs: Vec<crate::settings::SessionTab> = Vec::with_capacity(self.tabs.len());
-        let mut shown_tabs = Vec::new();
-        for (ix, tab) in self.tabs.iter().enumerate() {
-            let panes: Vec<PathBuf> = tab
-                .panes
-                .iter()
-                .filter_map(|p| p.view.read(cx).display_path().map(Path::to_path_buf))
-                .collect();
-            if panes.is_empty() {
-                continue;
+        let mut shown_tabs: [Vec<usize>; 2] = [Vec::new(), Vec::new()];
+        let mut panes: Vec<crate::settings::SessionPaneGroup> = Vec::with_capacity(2);
+        for side in 0..2 {
+            let group = &self.panes[side];
+            let mut tabs: Vec<crate::settings::SessionTabV2> = Vec::with_capacity(group.tabs.len());
+            let mut active = 0;
+            for (ix, tab) in group.tabs.iter().enumerate() {
+                let Some(path) = tab.view.read(cx).display_path().map(Path::to_path_buf) else {
+                    continue;
+                };
+                if shown.is_some_and(|s| s.has(tab.id)) {
+                    shown_tabs[side].push(tabs.len());
+                }
+                if ix == group.active {
+                    active = tabs.len();
+                }
+                tabs.push(crate::settings::SessionTabV2 {
+                    path,
+                    pinned: tab.pinned,
+                    name: tab.name.clone().filter(|_| tab.pinned),
+                    home: self.tab_has_home(side, ix),
+                    page: self.tab_page(side, ix),
+                    expanded: if expanded {
+                        tab.view.read(cx).expanded_folders()
+                    } else {
+                        Vec::new()
+                    },
+                    other: serde_json::Map::new(),
+                });
             }
-            if shown.is_some_and(|s| s.has(tab.id)) {
-                shown_tabs.push(tabs.len());
+            if group.tabs.get(group.active).is_some_and(|t| {
+                t.view.read(cx).display_path().is_none()
+            }) {
+                active = tabs.len().saturating_sub(1);
             }
-            // One list per pane kept above (those with a path), none when nothing is expanded.
-            let folds: Vec<Vec<String>> = if expanded {
-                tab.panes
-                    .iter()
-                    .map(|p| p.view.read(cx))
-                    .filter(|e| e.display_path().is_some())
-                    .map(crate::explorer::Explorer::expanded_folders)
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            let folds = if folds.iter().all(Vec::is_empty) {
-                Vec::new()
-            } else {
-                folds
-            };
-            tabs.push(crate::settings::SessionTab {
-                expanded: folds,
-                active_pane: tab.active_pane.min(panes.len() - 1),
-                ratio: tab.ratio,
-                pinned: tab.pinned,
-                name: tab.name.clone().filter(|_| tab.pinned),
-                synced: tab.synced && panes.len() > 1,
-                home: self.tab_has_home(ix),
-                page: self.tab_page(ix),
-                panes,
+            panes.push(crate::settings::SessionPaneGroup {
+                tabs,
+                active,
                 other: serde_json::Map::new(),
             });
         }
-        let workspace =
-            shown
-                .filter(|_| !shown_tabs.is_empty())
-                .map(|s| crate::settings::SessionWorkspace {
-                    name: s.name().to_owned(),
-                    tabs: shown_tabs,
-                    other: serde_json::Map::new(),
-                });
+        let workspace = shown
+            .filter(|_| !shown_tabs[0].is_empty() || !shown_tabs[1].is_empty())
+            .map(|s| crate::settings::SessionWorkspace {
+                name: s.name().to_owned(),
+                panes: shown_tabs.to_vec(),
+                tabs: Vec::new(),
+                other: serde_json::Map::new(),
+            });
         crate::settings::Session {
-            active: self.active.min(tabs.len().saturating_sub(1)),
-            tabs,
+            panes,
+            focused_pane: self.focused,
+            ratio: self.ratio,
+            synced: self.synced,
+            tabs: Vec::new(),
+            active: 0,
             workspace,
             other: serde_json::Map::new(),
         }
@@ -121,69 +127,66 @@ impl Workspace {
     /// the snapshot field by field; a `false` only costs building it.
     pub(super) fn session_matches(&self, saved: &crate::settings::Session, cx: &App) -> bool {
         let shown = self.saved.shown();
-        // How many tabs the snapshot keeps (those with a path), and which came from the shown
-        // workspace.
-        let mut kept = 0;
-        let mut shown_tabs = Vec::new();
-        for (ix, tab) in self.tabs.iter().enumerate() {
-            let saved_tab = saved.tabs.get(kept);
-            let mut panes = 0;
-            for (n, path) in tab
-                .panes
-                .iter()
-                .filter_map(|p| p.view.read(cx).display_path())
-                .enumerate()
-            {
-                if saved_tab.and_then(|t| t.panes.get(n)).map(PathBuf::as_path) != Some(path) {
+        let saved_groups = saved.pane_groups();
+        let saved_actives = saved.group_actives();
+        // How many tabs the snapshot keeps (those with a path) per pane, and which came from
+        // the shown workspace.
+        let mut shown_tabs: [Vec<usize>; 2] = [Vec::new(), Vec::new()];
+        for side in 0..2 {
+            let group = &self.panes[side];
+            let mut kept = 0;
+            let mut active = 0;
+            for (ix, tab) in group.tabs.iter().enumerate() {
+                let Some(path) = tab.view.read(cx).display_path() else {
+                    continue;
+                };
+                let Some(saved_tab) = saved_groups[side].get(kept) else {
+                    return false;
+                };
+                // Compared exactly, as the derived `PartialEq` of `SessionTabV2` does.
+                let own_name = tab.name.as_deref().filter(|_| tab.pinned);
+                if saved_tab.path != path
+                    || saved_tab.pinned != tab.pinned
+                    || saved_tab.name.as_deref() != own_name
+                    || saved_tab.home != self.tab_has_home(side, ix)
+                    || saved_tab.page != self.tab_page(side, ix)
+                {
                     return false;
                 }
-                panes = n + 1;
+                if ix == group.active {
+                    active = kept;
+                }
+                if shown.is_some_and(|s| s.has(tab.id)) {
+                    shown_tabs[side].push(kept);
+                }
+                kept += 1;
             }
-            if panes == 0 {
-                continue;
+            if group.tabs.get(group.active).is_some_and(|t| {
+                t.view.read(cx).display_path().is_none()
+            }) {
+                active = kept.saturating_sub(1);
             }
-            let Some(saved_tab) = saved_tab else {
-                return false;
-            };
-            // Compared exactly, as the derived `PartialEq` of `SessionTab` does (the ratio too).
-            let want = (
-                tab.active_pane.min(panes - 1),
-                tab.ratio,
-                tab.pinned,
-                tab.synced && panes > 1,
-                self.tab_has_home(ix),
-                self.tab_page(ix),
-            );
-            let have = (
-                saved_tab.active_pane,
-                saved_tab.ratio,
-                saved_tab.pinned,
-                saved_tab.synced,
-                saved_tab.home,
-                saved_tab.page,
-            );
-            let own_name = tab.name.as_deref().filter(|_| tab.pinned);
-            if saved_tab.panes.len() != panes
-                || have != want
-                || saved_tab.name.as_deref() != own_name
-            {
+            if kept != saved_groups[side].len() || saved_actives[side] != active {
                 return false;
             }
-            if shown.is_some_and(|s| s.has(tab.id)) {
-                shown_tabs.push(kept);
-            }
-            kept += 1;
         }
         let workspace = shown
-            .filter(|_| !shown_tabs.is_empty())
-            .map(|s| (s.name(), shown_tabs.as_slice()));
-        kept == saved.tabs.len()
-            && saved.active == self.active.min(kept.saturating_sub(1))
-            && saved
-                .workspace
-                .as_ref()
-                .map(|w| (w.name.as_str(), w.tabs.as_slice()))
-                == workspace
+            .filter(|_| !shown_tabs[0].is_empty() || !shown_tabs[1].is_empty())
+            .map(|s| {
+                (
+                    s.name().to_owned(),
+                    shown_tabs[0].clone(),
+                    shown_tabs[1].clone(),
+                )
+            });
+        let saved_workspace = saved.workspace.as_ref().map(|w| {
+            let indices = saved.migrated_workspace_indices(w);
+            (w.name.clone(), indices[0].clone(), indices[1].clone())
+        });
+        saved.migrated_focused() == self.focused
+            && saved.migrated_ratio() == self.ratio
+            && saved.migrated_synced() == self.synced
+            && saved_workspace == workspace
     }
 
     /// Saves this window's tabs in the session whenever they change (open, close, reorder,
@@ -206,7 +209,9 @@ impl Workspace {
             return;
         }
         let snapshot = self.session_snapshot(cx);
-        if snapshot.tabs.is_empty() || self.session.saved.as_ref() == Some(&snapshot) {
+        if snapshot.panes.iter().all(|g| g.tabs.is_empty())
+            || self.session.saved.as_ref() == Some(&snapshot)
+        {
             return;
         }
         // Where the window is, the first time; moving it saves it again (`remember_bounds`).

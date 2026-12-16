@@ -301,7 +301,7 @@ impl Workspace {
         theme::h_row_side() + STACK_EDGES + STACK_ARROW
     }
 
-    /// Drops a tab onto empty space in the tab strip or list: moves it to the end.
+    /// Drops a tab onto empty space in the tab strip or list: moves it to the end of its pane.
     pub(in crate::workspace) fn drop_tab_at_end(
         &mut self,
         dragged: &DraggedTab,
@@ -309,17 +309,22 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         // The tab may already have moved during the drag; use its current index.
-        let from = self.tab_drag.tab.take().unwrap_or(dragged.ix);
-        let last = self.tabs.len().saturating_sub(1);
+        let (side, from) = self
+            .tab_drag
+            .tab
+            .take()
+            .unwrap_or((dragged.side, dragged.ix));
+        let last = self.panes[side].tabs.len().saturating_sub(1);
         // The tabs after it slide over, and it glides from under the pointer to the end.
         self.tab_drag.tabs.moving();
-        if let Some(tab) = self.tabs.get(from) {
+        if let Some(tab) = self.panes[side].tabs.get(from) {
             self.tab_drag
                 .tabs
                 .settle(tab.id, window.mouse_position(), 1.);
         }
-        self.move_tab(from, last, cx);
+        self.move_tab_in(side, from, last, cx);
     }
+
 }
 
 impl Sidebar {
@@ -367,7 +372,9 @@ impl Sidebar {
                     .child(div().min_w_0().truncate().child(title))
                     .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
                         cx.stop_propagation();
-                        this.activate_pane(ix, pane, window, cx);
+                        let row = &this.sidebar.read(cx).props.tabs.rows[ix];
+                        let (side, row_ix) = (row.side, row.ix);
+                        this.activate_in(side, row_ix, window, cx);
                     }))
                     .into_any_element()
             })
@@ -387,7 +394,9 @@ impl Sidebar {
         ))
         .on_click(self.on_window(move |this, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
-            this.toggle_pin(ix, cx);
+            let row = &this.sidebar.read(cx).props.tabs.rows[ix];
+            let (side, row_ix) = (row.side, row.ix);
+            this.toggle_pin_in(side, row_ix, cx);
         }))
     }
 
@@ -401,7 +410,9 @@ impl Sidebar {
             ))
             .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();
-                this.close_tab_with_mouse(ix, window, cx);
+                let row = &this.sidebar.read(cx).props.tabs.rows[ix];
+                let (side, row_ix) = (row.side, row.ix);
+                this.close_tab_with_mouse_in(side, row_ix, window, cx);
             }))
     }
 
@@ -504,21 +515,27 @@ impl Sidebar {
             })
             // A tab let go over the tabs: its slot takes it (`Self::tab_drag_shell`).
             .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
-                this.activate(ix, window, cx);
+                let row = &this.sidebar.read(cx).props.tabs.rows[ix];
+                let (side, row_ix) = (row.side, row.ix);
+                this.activate_in(side, row_ix, window, cx);
             }))
             .on_mouse_down(
                 MouseButton::Middle,
                 self.on_window(move |this, _: &MouseDownEvent, window, cx| {
                     // Pinned tabs don't close by accident; unpin first.
-                    if !this.tabs.get(ix).is_some_and(|t| t.pinned) {
-                        this.close_tab_with_mouse(ix, window, cx);
+                    let row = &this.sidebar.read(cx).props.tabs.rows[ix];
+                    let (side, row_ix) = (row.side, row.ix);
+                    if !row.pinned {
+                        this.close_tab_with_mouse_in(side, row_ix, window, cx);
                     }
                 }),
             )
             .on_mouse_down(
                 MouseButton::Right,
                 self.on_window(move |this, e: &MouseDownEvent, _, cx| {
-                    let items = this.tab_menu(ix, cx);
+                    let row = &this.sidebar.read(cx).props.tabs.rows[ix];
+                    let (side, row_ix) = (row.side, row.ix);
+                    let items = this.tab_menu(side, row_ix, cx);
                     this.open_sidebar_menu(e.position, items, cx);
                 }),
             );
@@ -540,14 +557,15 @@ impl Sidebar {
             });
         let row = row.on_drag(
             DraggedTab {
-                ix,
+                side: tab.side,
+                ix: tab.ix,
                 title: drag_title,
             },
             move |dragged, grab, _, cx| {
                 let _ = workspace.update(cx, |ws, cx| {
                     ws.note_tabs_origin();
-                    ws.tab_drag.tab = Some(dragged.ix);
-                    if let Some(tab) = ws.tabs.get(dragged.ix) {
+                    ws.tab_drag.tab = Some((dragged.side, dragged.ix));
+                    if let Some(tab) = ws.panes[dragged.side].tabs.get(dragged.ix) {
                         ws.tab_drag.tabs.lift(tab.id, grab);
                     }
                     cx.notify();
@@ -556,7 +574,7 @@ impl Sidebar {
             },
         );
         let row = if split {
-            row.children(self.tab_halves(ix, active.then_some(tab.active_pane), titles))
+            row.children(self.tab_halves(ix, active.then_some(tab.side), titles))
         } else {
             let title = titles.into_iter().next().unwrap_or_default();
             // Home, Settings and Recycle Bin use their own page icon.

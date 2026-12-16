@@ -96,7 +96,7 @@ fn answer(request: &str) -> (Value, Option<Action>) {
 }
 
 #[gpui::test]
-fn state_lists_tabs_and_both_sides_of_a_split(cx: &mut TestAppContext) {
+fn state_lists_the_focused_panes_tabs(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
     let left = ws.update(cx, |ws, _| ws.active_view().clone());
     left.update(cx, |e, cx| {
@@ -106,15 +106,13 @@ fn state_lists_tabs_and_both_sides_of_a_split(cx: &mut TestAppContext) {
             cx,
         );
     });
-    // Split, with the other side on E:\backup.
-    left.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
-    cx.run_until_parked();
+    // The other pane, on E:\backup (not in the `tabs` compat shim: stage 6 adds `panes`).
     let right = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
     right.update(cx, |e, cx| {
         e.navigate(PathBuf::from(r"E:\backup"), NavKind::New, cx);
     });
     wait_until(cx, &right, "backup", loaded(r"E:\backup"));
-    // A second tab, which is the active one.
+    // A second tab in the focused (left) pane, which is the active one.
     ws.update_in(cx, |ws, window, cx| {
         let at = ws.tab_views().count();
         ws.open_tab(PathBuf::from(r"C:\other"), at, true, window, cx);
@@ -131,31 +129,22 @@ fn state_lists_tabs_and_both_sides_of_a_split(cx: &mut TestAppContext) {
     assert_eq!(tabs.as_array().unwrap().len(), 2);
     assert_eq!(one_active(tabs), 1);
 
-    let split = &tabs[0]["panes"];
-    assert_eq!(split.as_array().unwrap().len(), 2);
-    one_active(split);
+    let first = &tabs[0]["panes"];
+    assert_eq!(first.as_array().unwrap().len(), 1, "the shim flattens to one pane");
+    assert_eq!(first[0]["active"], true);
     assert_eq!(
-        split[0]["location"],
+        first[0]["location"],
         json!({ "kind": "folder", "path": r"C:\work" })
     );
     // Full paths, in list order.
     assert_eq!(
-        split[0]["selection"],
+        first[0]["selection"],
         json!([in_work("a.txt"), in_work("c.txt")])
     );
-    assert_eq!(
-        split[1]["location"],
-        json!({ "kind": "folder", "path": r"E:\backup" })
-    );
-    assert_eq!(split[1]["selection"], json!([]));
 
     let single = &tabs[1]["panes"];
     assert_eq!(single.as_array().unwrap().len(), 1);
-    assert_eq!(single[0]["active"], true);
-    assert_eq!(
-        single[0]["location"],
-        json!({ "kind": "folder", "path": r"C:\other" })
-    );
+    assert_eq!(single[0]["location"], json!({ "kind": "folder", "path": r"C:\other" }));
 }
 
 #[gpui::test]

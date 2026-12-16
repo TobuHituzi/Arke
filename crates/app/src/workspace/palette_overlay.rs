@@ -4,7 +4,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use arke_core::NavKind;
 use gpui::{App, Context, Entity, Window, prelude::*};
 
 use super::{NewTab, OpenCommandPalette, OpenPalette, Workspace, home, sidebar};
@@ -78,17 +77,19 @@ impl Workspace {
                     });
                 }
             };
-        for (ix, tab) in self.tabs.iter().enumerate() {
-            if ix == self.active {
-                continue;
-            }
-            if let Some(path) = tab.view().read(cx).display_path() {
-                push(
-                    path.display().to_string(),
-                    None,
-                    Target::Tab(ix),
-                    Source::Tab,
-                );
+        for side in 0..2 {
+            for (ix, tab) in self.panes[side].tabs.iter().enumerate() {
+                if (side, ix) == (self.focused, self.active_ix()) {
+                    continue;
+                }
+                if let Some(path) = tab.view.read(cx).display_path() {
+                    push(
+                        path.display().to_string(),
+                        None,
+                        Target::Tab(side, ix),
+                        Source::Tab,
+                    );
+                }
             }
         }
         // The current folder is already the first entry ("New tab here"); do not list it again.
@@ -163,24 +164,16 @@ impl Workspace {
         self.close_palette(window, cx);
     }
 
-    /// Opens `path` in the side of tab `tab_ix` that isn't `from_pane`, splitting the tab first
-    /// when it isn't (the palette's Shift+Enter, a folder's "Open in split pane").
+    /// Opens `path` in the pane that isn't `from_side` (the palette's Shift+Enter, a folder's
+    /// "Open in split pane").
     pub(super) fn open_in_split(
         &mut self,
-        tab_ix: usize,
-        from_pane: usize,
+        from_side: usize,
         path: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.tabs[tab_ix].is_split() {
-            let other = 1 - from_pane.min(1);
-            let view = self.tabs[tab_ix].panes[other].view.clone();
-            view.update(cx, |e, cx| e.navigate(path, NavKind::New, cx));
-            self.activate_pane(tab_ix, other, window, cx);
-        } else {
-            self.split(tab_ix, path, window, cx);
-        }
+        self.open_in_other_pane(from_side, path, window, cx);
     }
 
     fn on_palette_event(
@@ -196,13 +189,13 @@ impl Workspace {
         };
         self.close_palette(window, cx);
         let path = match target {
-            Target::Tab(ix) if !split => {
-                self.activate(*ix, window, cx);
+            Target::Tab(side, ix) if !split => {
+                self.activate_in(*side, *ix, window, cx);
                 return;
             }
-            Target::Tab(ix) => match self.tabs.get(*ix) {
+            Target::Tab(side, ix) => match self.panes[*side].tabs.get(*ix) {
                 Some(tab) => tab
-                    .view()
+                    .view
                     .read(cx)
                     .display_path()
                     .map_or_else(home, Path::to_path_buf),
@@ -220,11 +213,9 @@ impl Workspace {
         };
 
         if *split {
-            let tab_ix = self.active;
-            let from_pane = self.tabs[tab_ix].active_pane;
-            self.open_in_split(tab_ix, from_pane, path, window, cx);
+            self.open_in_split(self.focused, path, window, cx);
         } else {
-            let at = self.tabs.len();
+            let at = self.panes[self.focused].tabs.len();
             if crate::explorer::same_folder(&path, &self.current_dir(cx)) {
                 // "New tab here" asks for a second tab on this folder.
                 self.open_tab(path, at, true, window, cx);

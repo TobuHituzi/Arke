@@ -1835,12 +1835,13 @@ impl Workspace {
         // What's new, whose card offers the editor, has no pane bar to arrange: over a folder's
         // tab instead, when there is one.
         if self.whats_new_open()
-            && let Some(folder) = self.tabs.iter().position(|tab| {
-                self.page_title(tab.panes[tab.active_pane].view.entity_id())
-                    .is_none()
+            && let Some((side, ix)) = self.panes.iter().enumerate().find_map(|(side, group)| {
+                group.tabs.iter().position(|tab| {
+                    self.page_title(tab.view.entity_id()).is_none()
+                }).map(|ix| (side, ix))
             })
         {
-            self.activate(folder, window, cx);
+            self.activate_in(side, ix, window, cx);
         }
         let (before, tip, first) = {
             let s = &store.read(cx).settings;
@@ -1878,9 +1879,9 @@ impl Workspace {
     /// The views that draw what the editor arranges draw again, noting where it is (or no
     /// longer, once the editor closed).
     fn redraw_marked(&self, cx: &mut Context<Self>) {
-        // Both panes of a split tab: the other one draws the editor's bar too.
-        for pane in &self.tabs[self.active].panes {
-            pane.view.update(cx, |_, cx| cx.notify());
+        // Both panes: each draws the editor's bar too.
+        for group in &self.panes {
+            group.active_view().update(cx, |_, cx| cx.notify());
         }
         self.sidebar.update(cx, |_, cx| cx.notify());
         cx.notify();

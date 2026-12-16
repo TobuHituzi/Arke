@@ -333,8 +333,9 @@ fn folders_among(fs: &dyn arke_core::Fs, paths: &[PathBuf]) -> Vec<PathBuf> {
 impl Workspace {
     /// The folder of the tab being dragged, unless a page (Home, Settings) covers it.
     pub(super) fn dragged_tab_folder(&self, cx: &App) -> Option<PathBuf> {
-        let tab = self.tabs.get(self.tab_drag.tab?)?;
-        let view = tab.view();
+        let (side, ix) = self.tab_drag.tab?;
+        let tab = self.panes[side].tabs.get(ix)?;
+        let view = &tab.view;
         if self.page_title(view.entity_id()).is_some() {
             return None;
         }

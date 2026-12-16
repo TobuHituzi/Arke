@@ -132,12 +132,12 @@ impl Workspace {
         Some(self.pages.homes.remove(ix))
     }
 
-    /// Whether tab `ix` shows Home (one of its panes owns a Home page).
-    pub(super) fn tab_has_home(&self, ix: usize) -> bool {
+    /// Whether tab `(side, ix)` shows Home.
+    pub(super) fn tab_has_home(&self, side: usize, ix: usize) -> bool {
         self.pages
             .homes
             .iter()
-            .any(|p| self.tab_of(&p.owner) == Some(ix))
+            .any(|p| self.tab_of(&p.owner) == Some((side, ix)))
     }
 
     /// A new window opened for a folder another program (File Explorer) was asked to show: the
@@ -372,7 +372,7 @@ impl Workspace {
     ) {
         // Middle or Ctrl+click: a new tab, in the background (Home stays) or in front.
         if let HomeEvent::OpenInNewTab { path, activate } = event {
-            self.open_child_tab(self.active, path.clone(), *activate, window, cx);
+            self.open_child_tab((self.focused, self.active_ix()), path.clone(), *activate, window, cx);
             return;
         }
         if self.home_opens_elsewhere(event, window, cx) {
@@ -455,21 +455,25 @@ impl Workspace {
             }
         };
         if self.active_pinned_elsewhere(&folder, cx) {
-            self.open_child_tab(self.active, folder.clone(), true, window, cx);
+            self.open_child_tab((self.focused, self.active_ix()), folder.clone(), true, window, cx);
         } else {
             let own_tab = self.home_here().is_some_and(|p| p.owner.own_tab());
             let Some(view) = self
                 .tab_showing(&folder, cx)
-                .filter(|&(tab, _)| own_tab && tab != self.active && Self::one_tab_per_folder(cx))
-                .map(|(tab, pane)| self.tabs[tab].panes[pane].view.clone())
+                .filter(|&found| {
+                    own_tab
+                        && found != (self.focused, self.active_ix())
+                        && Self::one_tab_per_folder(cx)
+                })
+                .map(|(side, ix)| self.panes[side].tabs[ix].view.clone())
             else {
                 return false;
             };
             if let Some(page) = self.take_home_here() {
                 self.dismiss_page(&page.owner, window, cx);
             }
-            if let Some((tab, pane)) = self.locate(&view) {
-                self.activate_pane(tab, pane, window, cx);
+            if let Some((side, ix)) = self.locate(&view) {
+                self.activate_in(side, ix, window, cx);
             }
         }
         if !select.is_empty() {

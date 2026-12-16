@@ -2140,6 +2140,33 @@ access.copy:
   fr: "C"
   ko: "C"
   th: "C"
+# "Copy to other pane" / "Move to other pane" (Alt+C / Alt+M): letters of their labels that the
+# neighboring rows (Copy, Paste, Properties) leave free in English; other languages take the
+# same letter until localized.
+access.copy_to_peer:
+  en: "Y"
+  zh-TW: "Y"
+  zh-CN: "Y"
+  ja: "Y"
+  de: "Y"
+  es: "Y"
+  pt-BR: "Y"
+  ru: "Y"
+  fr: "Y"
+  ko: "Y"
+  th: "Y"
+access.move_to_peer:
+  en: "V"
+  zh-TW: "V"
+  zh-CN: "V"
+  ja: "V"
+  de: "V"
+  es: "V"
+  pt-BR: "V"
+  ru: "V"
+  fr: "V"
+  ko: "V"
+  th: "V"
 # "Copy" in a sidebar folder's menu (D#774): a row there, apart from the list's Copy button, so
 # its letter is clear of the rows it shows with ("Move to the tiles" is K in German).
 access.copy_item:

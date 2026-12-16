@@ -23,7 +23,7 @@ use crate::explorer::{
 use crate::settings::{FAVORITES_MAX, SettingsStore};
 use crate::shell::{Access, PlaceKind};
 use crate::theme::{self, UiFont as _};
-use crate::workspace::{Tab, Workspace};
+use crate::workspace::Workspace;
 
 /// How many saved workspaces a tab's menu lists by name; the rest are in the Workspaces panel.
 const MENU_WORKSPACES: usize = 8;
@@ -45,15 +45,15 @@ pub(in crate::workspace) enum MenuFor {
 pub(super) const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
     use SidebarAction as A;
     Some(match action {
-        A::OpenInNewTab(_) | A::OpenRecycleInNewTab | A::SwitchToTab(_) => Icon::TabOpen,
+        A::OpenInNewTab(_) | A::OpenRecycleInNewTab | A::SwitchToTab(..) => Icon::TabOpen,
         A::OpenInNewWindow(_) => Icon::External,
-        A::OpenInSplit(_) | A::Unsplit(_) => Icon::Split,
+        A::OpenInSplit(_) => Icon::Split,
         A::MoreOptions(_) => Icon::Menu,
-        A::TogglePin(_) | A::TogglePinTab(_) => Icon::Pin,
+        A::TogglePin(_) | A::TogglePinTab(..) => Icon::Pin,
         A::MoveToList(_) => Icon::ViewList,
         A::MoveToTiles(_) => Icon::ViewGrid,
         A::HidePlace(_) => Icon::EyeOff,
-        A::RenamePlace(_) | A::RenameFavorite(_) | A::RenameTab(_) => Icon::Rename,
+        A::RenamePlace(_) | A::RenameFavorite(_) | A::RenameTab(..) => Icon::Rename,
         A::OpenTerminal(_) => Icon::Terminal,
         A::OpenInExplorer(_) => Icon::Explorer,
         A::CopyPath(_) => Icon::CopyPath,
@@ -75,9 +75,8 @@ pub(super) const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         | A::RemoveRecent(_)
         | A::ShelfRemove(_)
         | A::ShelfClear
-        | A::CloseTab(_)
-        | A::CloseSide(_) => Icon::Close,
-        A::DuplicateTab(_) => Icon::TabNew,
+        | A::CloseTab(..) => Icon::Close,
+        A::DuplicateTab(..) => Icon::TabNew,
         A::NewTab => Icon::Plus,
         A::OpenWorkspaces | A::SaveWorkspace => Icon::Workspaces,
         A::OpenCommandPalette => Icon::Bolt,
@@ -96,10 +95,10 @@ pub(super) const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         // its icon.
         A::ToggleFollow(false)
         | A::FavoritesAsList(false)
-        | A::CloseOtherTabs(_)
-        | A::CloseAllTabs
-        | A::CloseTabsAfter(_)
-        | A::CloseDuplicateTabs
+        | A::CloseOtherTabs(..)
+        | A::CloseAllTabs(_)
+        | A::CloseTabsAfter(..)
+        | A::CloseDuplicateTabs(_)
         | A::OpenWorkspace { .. }
         | A::MoreWorkspaces => return None,
     })
@@ -133,17 +132,15 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         A::Properties(..) => "props",
         A::OpenFile(_) => "open",
         A::RevealFile(_) => "file_location",
-        A::TogglePinTab(_) => "pin_tab",
-        A::DuplicateTab(_) => "dup_tab",
-        A::CloseTab(_) => "close_tab",
-        A::CloseOtherTabs(_) => "close_others",
-        A::CloseAllTabs => "close_all",
-        A::CloseTabsAfter(_) => "close_right",
-        A::CloseDuplicateTabs => "close_dups",
-        A::RenameTab(_) => "rename_tab",
+        A::TogglePinTab(..) => "pin_tab",
+        A::DuplicateTab(..) => "dup_tab",
+        A::CloseTab(..) => "close_tab",
+        A::CloseOtherTabs(..) => "close_others",
+        A::CloseAllTabs(_) => "close_all",
+        A::CloseTabsAfter(..) => "close_right",
+        A::CloseDuplicateTabs(_) => "close_dups",
+        A::RenameTab(..) => "rename_tab",
         A::ReopenClosedTab => "reopen_tab",
-        A::Unsplit(_) => "unsplit",
-        A::CloseSide(_) => "close_side",
         A::SaveWorkspace => "save_ws",
         A::WindowMinimize => "win_min",
         A::WindowMaximize => "win_max",
@@ -165,7 +162,7 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         | A::ShelfReveal(_)
         | A::HistoryJump { .. }
         | A::TimelineStep { .. }
-        | A::SwitchToTab(_)
+        | A::SwitchToTab(..)
         | A::NewTab
         | A::OpenWorkspaces
         | A::OpenWorkspace { .. }
@@ -229,14 +226,13 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         | A::CopyPath(_)
         | A::Properties(..)
         | A::MoreOptions(_) => 3,
-        A::TogglePinTab(_) | A::RenameTab(_) | A::DuplicateTab(_) => 4,
-        A::CloseTab(_)
-        | A::CloseOtherTabs(_)
-        | A::CloseTabsAfter(_)
-        | A::CloseDuplicateTabs
-        | A::CloseAllTabs
+        A::TogglePinTab(..) | A::RenameTab(..) | A::DuplicateTab(..) => 4,
+        A::CloseTab(..)
+        | A::CloseOtherTabs(..)
+        | A::CloseTabsAfter(..)
+        | A::CloseDuplicateTabs(_)
+        | A::CloseAllTabs(_)
         | A::ReopenClosedTab => 5,
-        A::Unsplit(_) | A::CloseSide(_) => 6,
         A::WindowMinimize | A::WindowMaximize | A::WindowRestore | A::WindowClose => 7,
         A::OpenSettings => 8,
         A::ShelfToHere { .. } => 9,
@@ -246,7 +242,7 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         A::ToggleFollow(_) => 14,
         A::FavoritesAsList(_) => 15,
         // The "All tabs" list: the tabs, then what the title row had no room for.
-        A::SwitchToTab(_) => 16,
+        A::SwitchToTab(..) => 16,
         A::NewTab | A::OpenWorkspaces => 17,
         // A tab's menu with the tabs in the title bar: what the strip's own row has buttons for.
         A::OpenCommandPalette | A::TabsToSide => 18,
@@ -713,7 +709,10 @@ impl Workspace {
     }
 
     fn tab_ids(&self) -> Vec<u64> {
-        self.tabs.iter().map(|t| t.id).collect()
+        self.panes
+            .iter()
+            .flat_map(|g| g.tabs.iter().map(|t| t.id))
+            .collect()
     }
 
     /// Closes the open menu if tabs were opened or closed since it opened (before paint, and
@@ -1008,14 +1007,12 @@ impl Workspace {
             A::OpenInNewTab(_) | A::OpenRecycleInNewTab => {
                 Some(t!("menu.ctrl_click").into_owned().into())
             }
-            // The key works on the active tab: the whole tab unless it is split, else its active
-            // side.
-            A::CloseTab(ix)
-                if *ix == self.active && !self.tabs.get(*ix).is_some_and(Tab::is_split) =>
+            // Ctrl+W works on the focused pane's active tab.
+            A::CloseTab(side, ix)
+                if *side == self.focused && *ix == self.panes[*side].active =>
             {
                 key("close_tab")
             }
-            A::CloseSide(ix) if *ix == self.active => key("close_tab"),
             A::ReopenClosedTab => key("reopen_closed_tab"),
             A::OpenSettings => key("open_settings"),
             A::OpenCommandPalette => key("command_palette"),
@@ -1308,7 +1305,7 @@ impl Workspace {
                 SharedString::from(saved.name.clone()),
                 SidebarAction::OpenWorkspace {
                     name: saved.name.clone(),
-                    tabs: saved.tabs.len(),
+                    tabs: saved.pane_groups().iter().map(Vec::len).sum(),
                 },
             )
         }));
@@ -1322,17 +1319,20 @@ impl Workspace {
         clippy::too_many_lines,
         reason = "a tab's menu rows in order, each with when it shows"
     )]
-    pub(super) fn tab_menu(&self, ix: usize, cx: &App) -> Vec<(SharedString, SidebarAction)> {
-        let pinned = self.tabs.get(ix).is_some_and(|t| t.pinned);
-        let split = self.tabs.get(ix).is_some_and(Tab::is_split);
+    pub(super) fn tab_menu(
+        &self,
+        side: usize,
+        ix: usize,
+        cx: &App,
+    ) -> Vec<(SharedString, SidebarAction)> {
+        let pinned = self.panes[side].tabs.get(ix).is_some_and(|t| t.pinned);
         // The tab's folder can go in the sidebar's favorites (the same as a folder's own menu:
         // the tiles, then the list below once they are full).
-        let folder = self
+        let folder = self.panes[side]
             .tabs
             .get(ix)
-            .map(Tab::view)
-            .filter(|view| self.page_title(view.entity_id()).is_none())
-            .and_then(|view| view.read(cx).display_path().map(Path::to_path_buf))
+            .filter(|tab| self.page_title(tab.view.entity_id()).is_none())
+            .and_then(|tab| tab.view.read(cx).display_path().map(Path::to_path_buf))
             .map(|path| {
                 let places = &self.active_view().read(cx).places;
                 let favorite = SettingsStore::try_global(cx)
@@ -1356,27 +1356,30 @@ impl Workspace {
             }
             .to_string()
             .into(),
-            SidebarAction::TogglePinTab(ix),
+            SidebarAction::TogglePinTab(side, ix),
         )];
-        // Only a pinned tab with one folder can be named; the name goes with the pin.
+        // Only a pinned tab can be named; the name goes with the pin.
         let nameable = pinned
-            && !split
-            && self
+            && self.panes[side]
                 .tabs
                 .get(ix)
-                .is_some_and(|t| self.page_title(t.view().entity_id()).is_none());
+                .is_some_and(|t| self.page_title(t.view.entity_id()).is_none());
         if nameable {
-            items.push(row(t!("menu.rename"), SidebarAction::RenameTab(ix)));
+            items.push(row(t!("menu.rename"), SidebarAction::RenameTab(side, ix)));
         }
         items.push((
             t!("sidebar.duplicate_tab").to_string().into(),
-            SidebarAction::DuplicateTab(ix),
+            SidebarAction::DuplicateTab(side, ix),
         ));
         items.extend(folder);
-        // Its key (Ctrl+W) is on the right of the row (`menu_shortcut`).
-        items.push(row(t!("sidebar.close_tab"), SidebarAction::CloseTab(ix)));
+        // Its key (Ctrl+W) is on the right of the row (`menu_shortcut`). The close operations
+        // below act within this pane.
+        items.push(row(
+            t!("sidebar.close_tab"),
+            SidebarAction::CloseTab(side, ix),
+        ));
         // Pinned tabs are spared by both, so offer them only when they would close something.
-        let others = self
+        let others = self.panes[side]
             .tabs
             .iter()
             .enumerate()
@@ -1384,28 +1387,25 @@ impl Workspace {
         if others {
             items.push((
                 t!("sidebar.close_other_tabs").to_string().into(),
-                SidebarAction::CloseOtherTabs(ix),
+                SidebarAction::CloseOtherTabs(side, ix),
             ));
         }
-        if self.tabs.iter().skip(ix + 1).any(|t| !t.pinned) {
-            // The vertical list has them below the tab, the strip to its right.
-            let label = if Self::horizontal_tabs(cx) {
-                t!("sidebar.close_tabs_right")
-            } else {
-                t!("sidebar.close_tabs_below")
-            };
-            items.push((label.to_string().into(), SidebarAction::CloseTabsAfter(ix)));
+        if self.panes[side].tabs.iter().skip(ix + 1).any(|t| !t.pinned) {
+            items.push((
+                t!("sidebar.close_tabs_right").to_string().into(),
+                SidebarAction::CloseTabsAfter(side, ix),
+            ));
         }
-        if !self.duplicate_tabs(cx).is_empty() {
+        if !self.duplicate_tabs_in(side, cx).is_empty() {
             items.push((
                 t!("sidebar.close_duplicate_tabs").to_string().into(),
-                SidebarAction::CloseDuplicateTabs,
+                SidebarAction::CloseDuplicateTabs(side),
             ));
         }
-        if self.tabs.iter().any(|t| !t.pinned) && self.tabs.len() > 1 {
+        if self.panes[side].tabs.iter().any(|t| !t.pinned) && self.panes[side].tabs.len() > 1 {
             items.push((
                 t!("sidebar.close_all_tabs").to_string().into(),
-                SidebarAction::CloseAllTabs,
+                SidebarAction::CloseAllTabs(side),
             ));
         }
         // Always there, gray with nothing to reopen, so the command is found before it is needed
@@ -1414,20 +1414,10 @@ impl Workspace {
             t!("sidebar.reopen_closed_tab").to_string().into(),
             SidebarAction::ReopenClosedTab,
         ));
-        if split {
-            items.push((
-                t!("sidebar.unsplit").to_string().into(),
-                SidebarAction::Unsplit(ix),
-            ));
-            items.push((
-                t!("sidebar.close_side").to_string().into(),
-                SidebarAction::CloseSide(ix),
-            ));
-        }
         // Saving the tabs as a workspace, then the saved ones, each opened in one step.
         items.extend(Self::workspace_menu_rows(cx));
-        // Tabs in the title bar: what the strip's own row has buttons for (U-2-2).
-        if crate::explorer::tabs_in_title_bar(cx) {
+        // Tabs in the title bar are disabled in this model, so their extra rows never show.
+        if Self::tabs_in_title(cx) {
             items.push((
                 t!("cmd.command_palette").to_string().into(),
                 SidebarAction::OpenCommandPalette,

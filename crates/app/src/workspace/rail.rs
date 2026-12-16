@@ -1313,21 +1313,23 @@ impl Sidebar {
             return div().into_any_element();
         };
         let active = ix == tabs.active;
-        let title = tab.titles.get(tab.active_pane).cloned().unwrap_or_default();
+        let title = tab.titles.first().cloned().unwrap_or_default();
+        let (side, row_ix) = (tab.side, tab.ix);
+        let pinned = tab.pinned;
         let icon_el = match tab.page {
             Some(page_icon) => icon(page_icon, active),
             None => kind_icon(FileKind::Folder, theme::icon()),
         };
         rail_button(("rail-tab", ix), icon_el, &title, active)
             .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
-                this.activate(ix, window, cx);
+                this.activate_in(side, row_ix, window, cx);
             }))
             .on_mouse_down(
                 MouseButton::Middle,
                 self.on_window(move |this, _: &MouseDownEvent, window, cx| {
                     // Pinned tabs don't close by accident, as in the full sidebar.
-                    if !this.tabs.get(ix).is_some_and(|t| t.pinned) {
-                        this.close_tab(ix, window, cx);
+                    if !pinned {
+                        this.close_tab_in(side, row_ix, window, cx);
                     }
                 }),
             )

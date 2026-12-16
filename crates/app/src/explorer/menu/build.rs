@@ -837,12 +837,12 @@ impl Explorer {
         if self.pane.peer.is_some() {
             entries.push(MenuEntry::Separator);
             entries.push(item(
-                t!("menu.copy_to_other_pane"),
+                lab("copy_to_peer", t!("menu.copy_to_other_pane")),
                 Some("Alt+C"),
                 C::CopyToPeer,
             ));
             entries.push(item(
-                t!("menu.move_to_other_pane"),
+                lab("move_to_peer", t!("menu.move_to_other_pane")),
                 Some("Alt+M"),
                 C::MoveToPeer,
             ));

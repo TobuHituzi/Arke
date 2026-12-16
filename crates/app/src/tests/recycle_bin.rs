@@ -196,7 +196,7 @@ fn a_late_recycle_bin_window_shows_in_the_page_opened_early(cx: &mut TestAppCont
     assert!(merge(cx, &Target::RecycleBin));
     ws.update(cx, |ws, _| {
         assert_eq!(ws.tab_views().count(), tabs, "no other tab");
-        assert_eq!(ws.active, 1, "the page's tab comes forward");
+        assert_eq!(ws.active_ix(), 1, "the page's tab comes forward");
     });
     assert!(!merge(cx, &Target::RecycleBin), "used once");
     assert!(!merge(cx, &Target::Folder(PathBuf::from(r"C:\home"))));
@@ -241,14 +241,14 @@ fn the_newest_early_mark_takes_the_late_window(cx: &mut TestAppContext) {
         cx.update(|window, cx| ws.update(cx, |ws, cx| ws.merge_early(&work, select, window, cx)))
     };
     assert!(merge(cx));
-    assert_eq!(ws.update(cx, |ws, _| ws.active), 2, "the newer tab");
+    assert_eq!(ws.update(cx, |ws, _| ws.active_ix()), 2, "the newer tab");
     assert_eq!(
         views[1].update(cx, |v, _| selected_names(v)),
         ["file_000001.txt"]
     );
     assert!(views[0].update(cx, |v, _| selected_names(v)).is_empty());
     assert!(merge(cx));
-    assert_eq!(ws.update(cx, |ws, _| ws.active), 1, "then the older one");
+    assert_eq!(ws.update(cx, |ws, _| ws.active_ix()), 1, "then the older one");
     assert!(!merge(cx), "both used");
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 3);
 }

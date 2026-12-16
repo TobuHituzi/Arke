@@ -246,10 +246,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         // A page only shows over the active pane: the pane whose button was used comes first.
-        if let Some((tab, pane)) = self.locate(view)
+        if let Some((side, ix)) = self.locate(view)
             && self.active_view().entity_id() != view.entity_id()
         {
-            self.activate_pane(tab, pane, window, cx);
+            self.activate_in(side, ix, window, cx);
         }
         self.clear_pages_here();
         match page {
@@ -292,11 +292,7 @@ impl Workspace {
     pub(super) fn sync_history_pages(&mut self, cx: &mut Context<Self>) {
         let shown = |owner: Option<&Owner>| owner.map(|o| o.view);
         let recycle = shown(self.pages.recycle.as_ref().map(|p| &p.owner));
-        let views: Vec<_> = self
-            .tabs
-            .iter()
-            .flat_map(|t| t.panes.iter().map(|p| p.view.clone()))
-            .collect();
+        let views: Vec<_> = self.all_views();
         for view in views {
             let id = view.entity_id();
             let covered = match view.read(cx).page() {
@@ -353,11 +349,9 @@ impl Workspace {
         self.active_view().entity_id() == owner.view
     }
 
-    /// Index of the owning tab, or `None` once it is closed.
-    pub(super) fn tab_of(&self, owner: &Owner) -> Option<usize> {
-        self.tabs
-            .iter()
-            .position(|t| t.panes.iter().any(|p| p.view.entity_id() == owner.view))
+    /// Pane and index of the owning tab, or `None` once it is closed.
+    pub(super) fn tab_of(&self, owner: &Owner) -> Option<(usize, usize)> {
+        self.locate_id(owner.view)
     }
 
     /// The tab `view` was moved to `path` without the user going anywhere (its drive was removed):
@@ -369,11 +363,11 @@ impl Workspace {
 
     /// The owner still exists and is still on the original folder.
     pub(super) fn owner_alive(&self, owner: &Owner, cx: &App) -> bool {
-        self.tabs
+        self.panes
             .iter()
-            .flat_map(|t| t.panes.iter())
-            .find(|p| p.view.entity_id() == owner.view)
-            .is_some_and(|p| p.view.read(cx).display_path() == owner.path.as_deref())
+            .flat_map(|g| g.tabs.iter())
+            .find(|t| t.view.entity_id() == owner.view)
+            .is_some_and(|t| t.view.read(cx).display_path() == owner.path.as_deref())
     }
 
     /// Focus handle of the page the active tab shows, if one covers its list.
@@ -420,11 +414,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(ix) = owner.and_then(|o| self.tab_of(o)) else {
+        let Some((side, ix)) = owner.and_then(|o| self.tab_of(o)) else {
             return false;
         };
-        if ix != self.active {
-            self.activate(ix, window, cx);
+        if (side, ix) != (self.focused, self.active_ix()) {
+            self.activate_in(side, ix, window, cx);
         }
         true
     }
@@ -455,13 +449,11 @@ impl Workspace {
             PageKind::Recycle => self.pages.recycle.as_ref().map(|p| &p.owner),
             PageKind::Home | PageKind::WhatsNew | PageKind::Welcome => None,
         };
-        if let Some(ix) = existing.and_then(|owner| self.tab_of(owner)) {
-            self.flash_tab(ix, cx);
+        if let Some((side, ix)) = existing.and_then(|owner| self.tab_of(owner)) {
+            self.flash_tab(side, ix, cx);
             return;
         }
-        let Some(back) = self.tabs.get(self.active).map(|t| t.id) else {
-            return;
-        };
+        let back = self.panes[self.focused].active_tab().id;
         match kind {
             PageKind::Home => self.open_home_fresh(true, true, window, cx),
             PageKind::Settings => self.open_settings(&super::OpenSettings, window, cx),
@@ -469,8 +461,8 @@ impl Workspace {
             PageKind::WhatsNew | PageKind::Welcome => return,
         }
         // The page took the tab it opened as the active one: the tab that was shown comes back.
-        if let Some(ix) = self.tabs.iter().position(|t| t.id == back) {
-            self.activate(ix, window, cx);
+        if let Some((side, ix)) = self.find_tab(back) {
+            self.activate_in(side, ix, window, cx);
         }
     }
 
@@ -493,7 +485,7 @@ impl Workspace {
     /// Opens a tab for a page, at the current folder, at the end of the tabs.
     pub(super) fn open_page_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.current_dir(cx);
-        let at = self.tabs.len();
+        let at = self.panes[self.focused].tabs.len();
         self.pages.opener = Some(self.active_view().entity_id());
         self.open_tab(path, at, true, window, cx);
     }
@@ -506,19 +498,16 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if owner.own_tab
-            && let Some(ix) = self.tab_of(owner)
-            && self.tabs.len() > 1
+            && let Some((side, ix)) = self.tab_of(owner)
+            && self.panes[side].tabs.len() > 1
         {
-            let opener = owner.opener.and_then(|view| {
-                self.tabs
-                    .iter()
-                    .position(|t| t.panes.iter().any(|p| p.view.entity_id() == view))
-            });
-            self.close_tab(ix, window, cx);
-            if let Some(opener) = opener.map(|o| if o > ix { o - 1 } else { o })
-                && opener != self.active
-            {
-                self.activate(opener, window, cx);
+            let opener = owner.opener.and_then(|view| self.locate_id(view));
+            self.close_tab_in(side, ix, window, cx);
+            if let Some((oside, oix)) = opener {
+                let oix = if oside == side && oix > ix { oix - 1 } else { oix };
+                if (oside, oix) != (self.focused, self.active_ix()) {
+                    self.activate_in(oside, oix, window, cx);
+                }
             }
         } else {
             self.focus_active(window, cx);

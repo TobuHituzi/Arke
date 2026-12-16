@@ -2423,18 +2423,19 @@ fn tab_paths(ws: &Workspace, cx: &App) -> Vec<Option<PathBuf>> {
         .collect()
 }
 
-/// The folders of every pane of every tab, as the session saves them.
+/// The folders of every pane's tabs, as the session saves them (left group, then right).
 fn all_pane_paths(ws: &Workspace, cx: &App) -> Vec<Vec<PathBuf>> {
     ws.session_snapshot(cx)
-        .tabs
+        .panes
         .into_iter()
-        .map(|t| t.panes)
+        .map(|g| g.tabs.into_iter().map(|t| t.path).collect())
         .collect()
 }
 
-/// Whether each tab is pinned, in order, as the session saves them.
+/// Whether each tab of the focused pane is pinned, in order, as the session saves them.
 fn pinned_tabs(ws: &Workspace, cx: &App) -> Vec<bool> {
-    ws.session_snapshot(cx)
+    let snapshot = ws.session_snapshot(cx);
+    snapshot.panes[snapshot.focused_pane]
         .tabs
         .iter()
         .map(|t| t.pinned)
@@ -2921,7 +2922,7 @@ fn cold_window(
         shell: Arc::new(FakeShell::default()),
         remotes: crate::remote_shell::test_remotes(),
     };
-    let start = session.tabs[0].panes[0].clone();
+    let start = session.pane_groups()[0][0].path.clone();
     cx.add_window_view(move |window, cx| {
         let mut workspace = Workspace::new(
             services,

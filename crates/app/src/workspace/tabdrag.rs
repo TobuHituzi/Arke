@@ -50,16 +50,17 @@ pub(super) fn next_tab_id() -> u64 {
 /// Drag state of the tabs.
 #[derive(Default)]
 pub(super) struct TabDrag {
-    /// Tab being dragged; dropping on the right half of the content area splits, like Arc.
-    pub(super) tab: Option<usize>,
+    /// Tab being dragged, as (pane, index in it); dropping it on the other pane moves it there.
+    pub(super) tab: Option<(usize, usize)>,
     /// The tabs' drag to reorder, by tab id: the dragged tab's place stays empty, the others
     /// slide. Shared with the sidebar, which draws the tabs in its list (`TabsSnapshot`).
     pub(super) tabs: std::rc::Rc<Reorder<u64>>,
     /// Already swapped during this mouse move; blocks further swaps until the next frame.
     moved: bool,
-    /// The tabs (id, pinned) as they were when a tab drag started: the drag reorders them live,
-    /// and Esc puts them back. Dropped when the drag ends.
-    pub(super) tabs_origin: Option<Vec<(u64, bool)>>,
+    /// The tabs (id, pinned) per pane as they were when a tab drag started: the drag reorders
+    /// them live (within a pane, then between panes on a drop), and Esc puts them back.
+    /// Dropped when the drag ends.
+    pub(super) tabs_origin: Option<[Vec<(u64, bool)>; 2]>,
 }
 
 /// Drag state of the favorites (the tiles and the list), the sidebar's own
@@ -251,13 +252,15 @@ impl Workspace {
     /// A tab reports its bounds during a drag: the dragged tab moves here once its midline is
     /// crossed.
     fn on_tab_drag_move(&mut self, id: u64, e: &DragMoveEvent<DraggedTab>, cx: &mut Context<Self>) {
-        let Some(from) = self.tab_drag.tab else {
+        let Some((from_side, from)) = self.tab_drag.tab else {
             return;
         };
-        let Some(over) = self.tabs.iter().position(|t| t.id == id) else {
+        let Some((over_side, over)) = self.find_tab(id) else {
             return;
         };
-        if over == from || self.tab_drag.moved {
+        // Live swaps only within the pane the drag started in; the other pane takes the tab on
+        // a drop (stage 3), not mid-drag.
+        if over_side != from_side || over == from || self.tab_drag.moved {
             return;
         }
         let horizontal = Self::horizontal_tabs(cx);
@@ -284,71 +287,87 @@ impl Workspace {
         if !inside || !crosses(from, over, pos.into(), start.into(), len.into()) {
             return;
         }
-        self.reorder_dragged_tab(from, over, cx);
+        self.reorder_dragged_tab(from_side, from, over, cx);
     }
 
     /// A tab drag starts: the tabs' order as it is, for Esc to put back.
     pub(super) fn note_tabs_origin(&mut self) {
-        self.tab_drag.tabs_origin = Some(self.tabs.iter().map(|t| (t.id, t.pinned)).collect());
+        self.tab_drag.tabs_origin = Some([0, 1].map(|side| {
+            self.panes[side]
+                .tabs
+                .iter()
+                .map(|t| (t.id, t.pinned))
+                .collect::<Vec<_>>()
+        }));
     }
 
-    /// Esc during a tab drag: the tabs go back to the order (and pinned group) they had when it
-    /// started, the active tab staying the active one.
+    /// Esc during a tab drag: the tabs go back to the order (and pinned group, and pane) they
+    /// had when it started, each pane's active tab staying the active one of its tabs.
     pub(super) fn restore_tabs_origin(&mut self, cx: &mut Context<Self>) {
         let Some(order) = self.tab_drag.tabs_origin.take() else {
             return;
         };
-        let active = self.tabs.get(self.active).map(|t| t.id);
-        let mut left = std::mem::take(&mut self.tabs);
-        let mut tabs = Vec::with_capacity(left.len());
-        for (id, pinned) in order {
-            if let Some(ix) = left.iter().position(|t| t.id == id) {
-                let mut tab = left.remove(ix);
-                tab.pinned = pinned;
-                tabs.push(tab);
+        let active_ids: [Option<u64>; 2] = [0, 1].map(|side| {
+            self.panes[side].tabs.get(self.panes[side].active).map(|t| t.id)
+        });
+        // Every tab that exists now, by id: it goes back to its origin pane and place.
+        let mut pool: std::collections::HashMap<u64, super::Tab> = std::collections::HashMap::new();
+        for group in &mut self.panes {
+            for tab in group.tabs.drain(..) {
+                pool.insert(tab.id, tab);
             }
         }
-        // Opened while it was dragged (none can be, but none is lost either).
-        tabs.extend(left);
-        self.tabs = tabs;
-        if let Some(ix) = active.and_then(|id| self.tabs.iter().position(|t| t.id == id)) {
-            self.active = ix;
+        for side in 0..2 {
+            let mut tabs = Vec::new();
+            for (id, pinned) in &order[side] {
+                if let Some(mut tab) = pool.remove(id) {
+                    tab.pinned = *pinned;
+                    tabs.push(tab);
+                }
+            }
+            self.panes[side].tabs = tabs;
+            self.panes[side].active = active_ids[side]
+                .and_then(|id| self.panes[side].tabs.iter().position(|t| t.id == id))
+                .unwrap_or(0);
         }
+        // Opened while it was dragged (none can be, but none is lost either): they land in the
+        // focused pane.
+        let side = self.focused;
+        self.panes[side].tabs.extend(pool.into_values());
         // They slide back from where they are drawn.
         self.tab_drag.tabs.moving();
         cx.notify();
     }
 
-    fn reorder_dragged_tab(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+    fn reorder_dragged_tab(&mut self, side: usize, from: usize, to: usize, cx: &mut Context<Self>) {
         // A pinned tab dragged onto the tabs below the pinned group leaves the group there.
         // Otherwise pinned tabs only reorder among themselves, the others below them.
-        let unpin = self.tabs.get(from).is_some_and(|t| t.pinned)
-            && self.tabs.get(to).is_some_and(|t| !t.pinned);
+        let group_pinned = |this: &Self, ix: usize| this.panes[side].tabs.get(ix).is_some_and(|t| t.pinned);
+        let unpin = group_pinned(self, from) && !group_pinned(self, to);
         if unpin {
-            self.tabs[from].pinned = false;
-            self.tabs[from].name = None;
+            let tab = &mut self.panes[side].tabs[from];
+            tab.pinned = false;
+            tab.name = None;
             cx.notify();
         }
-        let to = self.clamp_move(from, to);
+        let to = self.clamp_move(side, from, to);
         if to == from {
             return;
         }
-        // The tabs that move slide from where they are drawn (a tab still sliding from the last
-        // swap goes on from where it is).
         self.tab_drag.tabs.moving();
-        self.move_tab(from, to, cx);
-        self.tab_drag.tab = Some(to);
+        self.move_tab_in(side, from, to, cx);
+        self.tab_drag.tab = Some((side, to));
         self.tab_drag.moved = true;
     }
 
-    /// The folder files dropped on tab `ix` go into: what its active side shows, unless a page
+    /// The folder files dropped on tab `(side, ix)` go into: what it shows, unless a page
     /// (Home, Settings, the Recycle Bin) covers it.
-    pub(super) fn tab_drop_folder(&self, ix: usize, cx: &App) -> Option<PathBuf> {
-        let view = self.tabs.get(ix)?.view();
-        if self.page_icon(view.entity_id()).is_some() {
+    pub(super) fn tab_drop_folder(&self, side: usize, ix: usize, cx: &App) -> Option<PathBuf> {
+        let tab = self.panes[side].tabs.get(ix)?;
+        if self.page_icon(tab.view.entity_id()).is_some() {
             return None;
         }
-        view.read(cx).current_path().map(Path::to_path_buf)
+        tab.view.read(cx).current_path().map(Path::to_path_buf)
     }
 
     /// While an unpinned tab is being dragged: the drop zone that pins it. The caller places it.
@@ -356,8 +375,8 @@ impl Workspace {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<gpui::Div>> {
-        let from = self.tab_drag.tab?;
-        if self.tabs.get(from).is_none_or(|t| t.pinned) {
+        let (side, from) = self.tab_drag.tab?;
+        if self.panes[side].tabs.get(from).is_none_or(|t| t.pinned) {
             return None;
         }
         Some(pin_zone(cx.listener(
@@ -370,9 +389,13 @@ impl Workspace {
     /// A tab dropped on the pin zone: pins it (at the end of the pinned group).
     fn drop_tab_to_pin(&mut self, dragged: &DraggedTab, cx: &mut Context<Self>) {
         // The tab may already have moved during the drag; use its current index.
-        let from = self.tab_drag.tab.take().unwrap_or(dragged.ix);
-        if self.tabs.get(from).is_some_and(|t| !t.pinned) {
-            self.toggle_pin(from, cx);
+        let (side, from) = self
+            .tab_drag
+            .tab
+            .take()
+            .unwrap_or((dragged.side, dragged.ix));
+        if self.panes[side].tabs.get(from).is_some_and(|t| !t.pinned) {
+            self.toggle_pin_in(side, from, cx);
         }
         cx.notify();
     }
@@ -423,6 +446,7 @@ impl Sidebar {
     /// folder drops into it, as a folder does, and one showing a page takes nothing. Either comes
     /// forward after a pause when it isn't the active tab, so the list shows where they go.
     pub(super) fn tab_drop_place(&self, ix: usize) -> DropPlace {
+        // `ix` is a row index into the snapshot (both panes, left then right).
         let tabs = &self.props.tabs;
         let active = ix == tabs.active;
         let tab = &tabs.rows[ix];
@@ -441,8 +465,13 @@ impl Sidebar {
     /// heading.
     pub(super) fn pin_drop_zone(&self) -> Option<gpui::Stateful<gpui::Div>> {
         let tabs = &self.props.tabs;
-        let from = tabs.dragged?;
-        if tabs.rows.get(from).is_none_or(|t| t.pinned) {
+        let (side, from) = tabs.dragged?;
+        let pinned = tabs
+            .rows
+            .iter()
+            .find(|r| r.side == side && r.ix == from)
+            .is_none_or(|t| t.pinned);
+        if pinned {
             return None;
         }
         Some(pin_zone(self.on_window(
@@ -482,7 +511,9 @@ impl Sidebar {
             // glides into its place. Taken by the slot, which is there for its own tab too (the
             // dragged tab is hidden, and a hidden tab takes no drop).
             .on_drop(self.on_window(|this, _: &DraggedTab, window, cx| {
-                if let Some(tab) = this.tab_drag.tab.take().and_then(|ix| this.tabs.get(ix)) {
+                if let Some((side, ix)) = this.tab_drag.tab.take()
+                    && let Some(tab) = this.panes[side].tabs.get(ix)
+                {
                     this.tab_drag
                         .tabs
                         .settle(tab.id, window.mouse_position(), 1.);
@@ -596,12 +627,15 @@ impl Workspace {
 impl Workspace {
     /// Where tab `ix` slides in from (its offset from its place), while it slides.
     pub(crate) fn tab_slide_from_for_test(&self, ix: usize) -> Option<(f32, f32)> {
-        self.tab_drag.tabs.sliding_from(&self.tabs.get(ix)?.id)
+        self.tab_drag
+            .tabs
+            .sliding_from(&self.panes[self.focused].tabs.get(ix)?.id)
     }
 
     /// Whether tab `ix` is the one lifted by a drag (its place left empty).
     pub(crate) fn tab_lifted_for_test(&self, ix: usize) -> bool {
-        self.tabs
+        self.panes[self.focused]
+            .tabs
             .get(ix)
             .is_some_and(|tab| self.tab_drag.tabs.is_lifted(&tab.id))
     }

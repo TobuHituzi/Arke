@@ -12,23 +12,124 @@ use std::time::Duration;
 use gpui::{App, AppContext, Context, Entity, Global, Task};
 use serde::{Deserialize, Serialize};
 
-use crate::settings::SessionTab;
+use crate::settings::{
+    SessionPaneGroup, SessionTab, SessionTabV2, is_half, is_zero, legacy_group_actives,
+    migrated_groups,
+};
 
 /// A burst of changes (renaming twice, deleting a few) becomes one write.
 const SAVE_DELAY: Duration = Duration::from_millis(300);
-/// Written into the file so a later format can tell old files apart.
-const FILE_VERSION: u32 = 1;
+/// Written into the file so a later format can tell old files apart. V1 entries (a tab with
+/// one or two folders) are migrated to the two-pane form on load and written back as v2.
+const FILE_VERSION: u32 = 2;
 /// Longest name kept; the list is a menu, not a document.
 pub(crate) const NAME_MAX: usize = 60;
 
-/// One saved workspace.
+/// One saved workspace: two panes, each with its tabs. A v1 entry's `tabs`/`active` are read
+/// only to migrate; once loaded they are cleared and the v2 fields hold everything.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SavedWorkspace {
     pub(crate) name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) panes: Vec<SessionPaneGroup>,
+    /// Which pane was focused when it was saved (0 left, 1 right).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) focused_pane: usize,
+    #[serde(default = "half_ws", skip_serializing_if = "is_half")]
+    pub(crate) ratio: f32,
+    /// Synchronized browsing was on when it was saved.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) synced: bool,
+    /// Pre-v2 only, cleared on load.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) tabs: Vec<SessionTab>,
-    /// The tab that was active when it was saved.
-    #[serde(default)]
+    /// Pre-v2 only: the active tab when it was saved.
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub(crate) active: usize,
+}
+
+const fn half_ws() -> f32 {
+    0.5
+}
+
+impl SavedWorkspace {
+    /// The two pane groups, migrated from the pre-v2 form when a v1 entry hasn't been
+    /// normalized yet (a freshly parsed one is, in `parse`).
+    pub(crate) fn pane_groups(&self) -> [Vec<SessionTabV2>; 2] {
+        if !self.panes.is_empty() {
+            let mut groups: [Vec<SessionTabV2>; 2] = [Vec::new(), Vec::new()];
+            for (side, group) in self.panes.iter().take(2).map(|g| &g.tabs).enumerate() {
+                groups[side] = group.clone();
+            }
+            groups
+        } else {
+            migrated_groups(&self.tabs)
+        }
+    }
+
+    /// Which tab of each group was active when saved.
+    pub(crate) fn group_actives(&self) -> [usize; 2] {
+        if !self.panes.is_empty() {
+            let pick = |side: usize| {
+                self.panes
+                    .get(side)
+                    .map_or(0, |g| g.active.min(g.tabs.len().saturating_sub(1)))
+            };
+            [pick(0), pick(1)]
+        } else {
+            legacy_group_actives(&self.tabs, self.active)
+        }
+    }
+
+    /// The focused pane, migrated from the old active tab's active side.
+    pub(crate) fn migrated_focused(&self) -> usize {
+        if !self.panes.is_empty() {
+            self.focused_pane.min(1)
+        } else {
+            self.tabs
+                .get(self.active)
+                .map_or(0, |t| t.active_pane.min(1))
+        }
+    }
+
+    /// The divider ratio, migrated from the old active tab's.
+    pub(crate) fn migrated_ratio(&self) -> f32 {
+        if !self.panes.is_empty() {
+            self.ratio
+        } else {
+            self.tabs.get(self.active).map_or(0.5, |t| t.ratio)
+        }
+    }
+
+    /// Synchronized browsing, migrated from the old active tab's.
+    pub(crate) fn migrated_synced(&self) -> bool {
+        if !self.panes.is_empty() {
+            self.synced
+        } else {
+            self.tabs.get(self.active).is_some_and(|t| t.synced)
+        }
+    }
+
+    /// Turns a pre-v2 entry into the v2 form in place (called on load).
+    fn normalize(&mut self) {
+        if !self.panes.is_empty() {
+            return;
+        }
+        let groups = migrated_groups(&self.tabs);
+        let actives = legacy_group_actives(&self.tabs, self.active);
+        self.focused_pane = self.migrated_focused();
+        self.ratio = self.migrated_ratio();
+        self.synced = self.migrated_synced();
+        self.panes = (0..2)
+            .map(|side| SessionPaneGroup {
+                tabs: groups[side].clone(),
+                active: actives[side],
+                other: serde_json::Map::new(),
+            })
+            .collect();
+        self.tabs = Vec::new();
+        self.active = 0;
+    }
 }
 
 /// Why a name can't be used. Display is the localized message shown under the name field.
@@ -95,23 +196,32 @@ impl Workspaces {
         self.list.iter().find(|w| same_name(&w.name, name))
     }
 
-    /// Saves `tabs` under `name`. An existing workspace of that name (any case) is replaced in
-    /// place, keeping its spot in the list. Tabs without a folder are not saved.
+    /// Saves the two panes under `name`. An existing workspace of that name (any case) is
+    /// replaced in place, keeping its spot in the list.
     pub(crate) fn save(
         &mut self,
         name: &str,
-        tabs: Vec<SessionTab>,
-        active: usize,
+        panes: Vec<SessionPaneGroup>,
+        focused_pane: usize,
+        ratio: f32,
+        synced: bool,
     ) -> Result<String, NameProblem> {
         let name = clean_name(name);
         if name.is_empty() {
             return Err(NameProblem::Empty);
         }
-        let tabs: Vec<SessionTab> = tabs.into_iter().filter(|t| !t.panes.is_empty()).collect();
+        let mut panes = panes;
+        for group in &mut panes {
+            group.active = group.active.min(group.tabs.len().saturating_sub(1));
+        }
         let saved = SavedWorkspace {
-            active: active.min(tabs.len().saturating_sub(1)),
             name: name.clone(),
-            tabs,
+            panes,
+            focused_pane: focused_pane.min(1),
+            ratio,
+            synced,
+            tabs: Vec::new(),
+            active: 0,
         };
         match self.list.iter_mut().find(|w| same_name(&w.name, &name)) {
             Some(old) => *old = saved,
@@ -204,13 +314,14 @@ fn parse(bytes: &[u8], path: &Path) -> Result<Workspaces, WorkspacesError> {
         .into_iter()
         .flatten()
     {
-        let Ok(saved) = serde_json::from_value::<SavedWorkspace>(item.clone()) else {
+        let Ok(mut saved) = serde_json::from_value::<SavedWorkspace>(item.clone()) else {
             continue;
         };
         let name = clean_name(&saved.name);
         if name.is_empty() || out.get(&name).is_some() {
             continue;
         }
+        saved.normalize();
         out.list.push(SavedWorkspace { name, ..saved });
     }
     Ok(out)
@@ -378,14 +489,11 @@ impl WorkspaceStore {
 mod tests {
     use super::*;
 
-    fn tab(paths: &[&str]) -> SessionTab {
-        SessionTab {
-            panes: paths.iter().map(PathBuf::from).collect(),
-            active_pane: 0,
-            ratio: 0.5,
+    fn tab(path: &str) -> SessionTabV2 {
+        SessionTabV2 {
+            path: PathBuf::from(path),
             pinned: false,
             name: None,
-            synced: false,
             home: false,
             page: None,
             expanded: Vec::new(),
@@ -393,47 +501,63 @@ mod tests {
         }
     }
 
-    #[test]
-    fn saving_under_a_taken_name_replaces_in_place() {
-        let mut w = Workspaces::default();
-        assert_eq!(
-            w.save("  Work  ", vec![tab(&[r"C:\a"])], 0),
-            Ok("Work".into())
-        );
-        w.save("Photos", vec![tab(&[r"D:\p"])], 0).unwrap();
-        w.save("work", vec![tab(&[r"C:\b"]), tab(&[r"C:\c", r"C:\d"])], 5)
-            .unwrap();
-        let names: Vec<&str> = w.list().iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["work", "Photos"], "same spot, the new spelling");
-        let work = w.get("WORK").unwrap();
-        assert_eq!(work.tabs.len(), 2);
-        assert_eq!(work.active, 1, "active is clamped to the tabs");
-        assert_eq!(
-            w.save("   ", vec![tab(&[r"C:\a"])], 0),
-            Err(NameProblem::Empty)
-        );
+    /// Two panes: `left` tabs and `right` tabs, nothing focused specially.
+    fn panes(left: &[&str], right: &[&str]) -> Vec<SessionPaneGroup> {
+        [left, right]
+            .iter()
+            .map(|group| SessionPaneGroup {
+                tabs: group.iter().map(|p| tab(p)).collect(),
+                active: 0,
+                other: serde_json::Map::new(),
+            })
+            .collect()
+    }
+
+    fn ws_save(w: &mut Workspaces, name: &str, left: &[&str], right: &[&str]) -> Result<String, NameProblem> {
+        w.save(name, panes(left, right), 0, 0.5, false)
+    }
+
+    fn paths(w: &SavedWorkspace, side: usize) -> Vec<PathBuf> {
+        w.pane_groups()[side].iter().map(|t| t.path.clone()).collect()
     }
 
     #[test]
-    fn tabs_without_a_folder_are_left_out() {
+    fn saving_under_a_taken_name_replaces_in_place() {
         let mut w = Workspaces::default();
-        w.save("x", vec![tab(&[]), tab(&[r"C:\a"])], 1).unwrap();
+        assert_eq!(ws_save(&mut w, "  Work  ", &[r"C:\a"], &[]), Ok("Work".into()));
+        ws_save(&mut w, "Photos", &[r"D:\p"], &[]).unwrap();
+        ws_save(&mut w, "work", &[r"C:\b", r"C:\c"], &[r"D:\d"]).unwrap();
+        let names: Vec<&str> = w.list().iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["work", "Photos"], "same spot, the new spelling");
+        let work = w.get("WORK").unwrap();
+        assert_eq!(paths(work, 0), [PathBuf::from(r"C:\b"), PathBuf::from(r"C:\c")]);
+        assert_eq!(paths(work, 1), [PathBuf::from(r"D:\d")]);
+        assert_eq!(ws_save(&mut w, "   ", &[r"C:\a"], &[]), Err(NameProblem::Empty));
+    }
+
+    #[test]
+    fn active_is_clamped_to_each_pane() {
+        let mut w = Workspaces::default();
+        let mut groups = panes(&[r"C:\a"], &[r"C:\b"]);
+        groups[0].active = 5;
+        groups[1].active = 5;
+        w.save("x", groups, 3, 0.5, false).unwrap();
         let x = w.get("x").unwrap();
-        assert_eq!(x.tabs, vec![tab(&[r"C:\a"])]);
-        assert_eq!(x.active, 0);
+        assert_eq!(x.group_actives(), [0, 0]);
+        assert_eq!(x.focused_pane, 1, "focused pane is clamped to the two panes");
     }
 
     #[test]
     fn rename_checks_for_empty_and_taken_names() {
         let mut w = Workspaces::default();
-        w.save("A", vec![tab(&[r"C:\a"])], 0).unwrap();
-        w.save("B", vec![tab(&[r"C:\b"])], 0).unwrap();
+        ws_save(&mut w, "A", &[r"C:\a"], &[]).unwrap();
+        ws_save(&mut w, "B", &[r"C:\b"], &[]).unwrap();
         assert_eq!(w.rename("A", "b"), Err(NameProblem::Taken));
         assert_eq!(w.rename("A", " "), Err(NameProblem::Empty));
         assert_eq!(w.rename("A", "a"), Ok("a".into()), "only the case changes");
         assert_eq!(w.rename("a", "Archive"), Ok("Archive".into()));
         assert!(w.get("A").is_none());
-        assert_eq!(w.get("archive").unwrap().tabs, vec![tab(&[r"C:\a"])]);
+        assert_eq!(paths(w.get("archive").unwrap(), 0), [PathBuf::from(r"C:\a")]);
         assert!(w.take("ARCHIVE").is_some());
         assert_eq!(w.list().len(), 1);
     }
@@ -442,7 +566,7 @@ mod tests {
     fn a_taken_workspace_goes_back_where_it_was_unless_its_name_was_reused() {
         let mut w = Workspaces::default();
         for name in ["A", "B", "C"] {
-            w.save(name, vec![tab(&[r"C:\a"])], 0).unwrap();
+            ws_save(&mut w, name, &[r"C:\a"], &[]).unwrap();
         }
         assert!(w.take("x").is_none());
         let (ix, b) = w.take("b").unwrap();
@@ -454,9 +578,9 @@ mod tests {
 
         // Saved again under its name meanwhile: the newer one stays.
         let (ix, b) = w.take("B").unwrap();
-        w.save("b", vec![tab(&[r"C:\new"])], 0).unwrap();
+        ws_save(&mut w, "b", &[r"C:\new"], &[]).unwrap();
         assert!(!w.restore(ix, b));
-        assert_eq!(w.get("B").unwrap().tabs, vec![tab(&[r"C:\new"])]);
+        assert_eq!(paths(w.get("B").unwrap(), 0), [PathBuf::from(r"C:\new")]);
         assert_eq!(w.list().len(), 3);
 
         // The list got shorter meanwhile: it goes at the end.
@@ -470,14 +594,13 @@ mod tests {
     #[test]
     fn an_updated_workspace_can_be_put_back() {
         let mut w = Workspaces::default();
-        w.save("A", vec![tab(&[r"C:\a"])], 0).unwrap();
-        w.save("Work", vec![tab(&[r"C:\old"])], 0).unwrap();
+        ws_save(&mut w, "A", &[r"C:\a"], &[]).unwrap();
+        ws_save(&mut w, "Work", &[r"C:\old"], &[]).unwrap();
         let before = w.get("work").cloned().unwrap();
-        w.save(&before.name, vec![tab(&[r"C:\new"]), tab(&[r"C:\more"])], 1)
-            .unwrap();
+        ws_save(&mut w, &before.name, &[r"C:\new", r"C:\more"], &[]).unwrap();
         let names: Vec<&str> = w.list().iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["A", "Work"], "same name, same place");
-        assert_eq!(w.get("Work").unwrap().tabs.len(), 2);
+        assert_eq!(paths(w.get("Work").unwrap(), 0).len(), 2);
 
         assert!(w.put_back(before.clone()));
         assert_eq!(w.get("Work").unwrap(), &before);
@@ -487,31 +610,43 @@ mod tests {
         assert!(w.get("Work").is_none());
     }
 
-    /// The folders expanded in a saved tab's panes are kept (#760); files written before they
-    /// were have none, and a list this version can't read is dropped, not the workspace.
+    /// The folders expanded in a saved tab are kept (#760); a v1 file (tabs with one or two
+    /// folders) migrates: first folders go left, second folders right, unpinned.
     #[test]
     fn expanded_folders_are_kept_and_old_files_still_load() {
         let tmp_dir = tempfile::tempdir().unwrap();
         let path = tmp_dir.path().join("workspaces.json");
-        let mut split = tab(&[r"C:\left", r"D:\right"]);
-        split.expanded = vec![vec!["src".into(), r"src\app".into()], Vec::new()];
+        let mut grown = tab(r"C:\left");
+        grown.expanded = vec!["src".into(), r"src\app".into()];
+        let mut groups = panes(&[r"C:\left"], &[r"D:\right"]);
+        groups[0].tabs[0] = grown.clone();
         let mut w = Workspaces::default();
-        w.save("Tree", vec![split.clone()], 0).unwrap();
+        w.save("Tree", groups, 0, 0.5, false).unwrap();
         save(&path, w.list()).unwrap();
-        assert_eq!(load(&path).unwrap().get("Tree").unwrap().tabs, [split]);
+        assert_eq!(load(&path).unwrap().get("Tree").unwrap().panes[0].tabs[0], grown);
 
         let parsed = parse(
             br#"{"version": 1, "workspaces": [
                 {"name": "Old", "tabs": [{"panes": ["C:\\a"]}]},
-                {"name": "Odd", "tabs": [{"panes": ["C:\\b"], "expanded": 3}]}
+                {"name": "Odd", "tabs": [{"panes": ["C:\\b"], "expanded": 3}]},
+                {"name": "Split", "tabs": [{"panes": ["C:\\l", "D:\\r"], "pinned": true,
+                    "expanded": [["src"], ["app"]]}]}
             ]}"#,
             &path,
         )
         .unwrap();
-        assert!(parsed.get("Old").unwrap().tabs[0].expanded.is_empty());
+        assert!(parsed.get("Old").unwrap().panes[0].tabs[0].expanded.is_empty());
         let odd = parsed.get("Odd").expect("the workspace still loads");
-        assert!(odd.tabs[0].expanded.is_empty());
-        assert_eq!(odd.tabs[0].panes, [PathBuf::from(r"C:\b")]);
+        assert!(odd.panes[0].tabs[0].expanded.is_empty());
+        assert_eq!(odd.panes[0].tabs[0].path, PathBuf::from(r"C:\b"));
+        let split = parsed.get("Split").unwrap();
+        assert_eq!(paths(split, 0), [PathBuf::from(r"C:\l")]);
+        assert_eq!(paths(split, 1), [PathBuf::from(r"D:\r")]);
+        assert!(split.panes[0].tabs[0].pinned);
+        assert!(!split.panes[1].tabs[0].pinned, "the right side of a split was free");
+        assert_eq!(split.panes[0].tabs[0].expanded, ["src"]);
+        assert_eq!(split.panes[1].tabs[0].expanded, ["app"]);
+        assert!(split.tabs.is_empty(), "migrated entries hold the v2 form only");
     }
 
     #[test]
@@ -521,7 +656,7 @@ mod tests {
         assert_eq!(clean_name("  two  words "), "two  words");
         let mut w = Workspaces::default();
         assert_eq!(w.free_name("Workspace"), "Workspace");
-        w.save("Workspace", vec![tab(&[r"C:\a"])], 0).unwrap();
+        ws_save(&mut w, "Workspace", &[r"C:\a"], &[]).unwrap();
         assert_ne!(w.free_name("Workspace"), "Workspace");
     }
 
@@ -532,11 +667,9 @@ mod tests {
         let path = dir.join("workspaces.json");
         assert!(load(&path).unwrap().list().is_empty(), "no file yet");
         let mut w = Workspaces::default();
-        let mut split = tab(&[r"C:\left", r"D:\right"]);
-        split.pinned = true;
-        split.synced = true;
-        split.active_pane = 1;
-        w.save("Both", vec![split, tab(&[r"C:\x"])], 1).unwrap();
+        let mut groups = panes(&[r"C:\left", r"C:\x"], &[r"D:\right"]);
+        groups[0].tabs[0].pinned = true;
+        w.save("Both", groups, 1, 0.4, true).unwrap();
         save(&path, w.list()).unwrap();
         assert_eq!(load(&path).unwrap(), w);
 
@@ -553,7 +686,7 @@ mod tests {
         let parsed = parse(&bytes, &path).unwrap();
         let names: Vec<&str> = parsed.list().iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["One", "Two"]);
-        assert!((parsed.get("one").unwrap().tabs[0].ratio - 0.5).abs() < f32::EPSILON);
+        assert!((parsed.get("one").unwrap().migrated_ratio() - 0.5).abs() < f32::EPSILON);
         assert!(matches!(
             parse(b"{not json", &path),
             Err(WorkspacesError::Parse { .. })

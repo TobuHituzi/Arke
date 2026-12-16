@@ -402,7 +402,7 @@ fn dragging_files_onto_a_tab_switches_to_it_after_a_pause(cx: &mut TestAppContex
         });
     });
     cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, _| ws.active), 0);
+    assert_eq!(ws.update(cx, |ws, _| ws.active_ix()), 0);
     // Start dragging a.txt.
     let (bounds, row) = first.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
     let start = point(bounds.left() + px(60.), bounds.top() + row * 1.5);
@@ -419,11 +419,11 @@ fn dragging_files_onto_a_tab_switches_to_it_after_a_pause(cx: &mut TestAppContex
     drag_over_tab(cx, 1);
     cx.executor().advance_clock(Duration::from_millis(300));
     cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, _| ws.active), 0);
+    assert_eq!(ws.update(cx, |ws, _| ws.active_ix()), 0);
     cx.executor().advance_clock(Duration::from_millis(600));
     cx.run_until_parked();
     assert_eq!(
-        ws.update(cx, |ws, _| ws.active),
+        ws.update(cx, |ws, _| ws.active_ix()),
         1,
         "should switch after a pause"
     );
@@ -433,7 +433,7 @@ fn dragging_files_onto_a_tab_switches_to_it_after_a_pause(cx: &mut TestAppContex
     cx.simulate_mouse_move(start, Some(MouseButton::Left), Modifiers::none());
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, _| ws.active), 1);
+    assert_eq!(ws.update(cx, |ws, _| ws.active_ix()), 1);
 }
 
 /// Dragging a favorite tile over another moves it there right away (like tabs) and saves the order;
@@ -878,7 +878,7 @@ fn a_right_drag_into_another_tabs_folder_asks_in_that_tab(cx: &mut TestAppContex
     cx.executor().advance_clock(crate::spring::SPRING_DELAY);
     cx.run_until_parked();
     assert_eq!(
-        ws.update(cx, |ws, _| ws.active),
+        ws.update(cx, |ws, _| ws.active_ix()),
         1,
         "the drag switched tabs"
     );
@@ -1146,7 +1146,7 @@ fn a_drop_into_a_folder_a_tab_shows_takes_the_dragged_file(cx: &mut TestAppConte
     cx.executor().advance_clock(crate::spring::SPRING_DELAY);
     cx.run_until_parked();
     assert_eq!(
-        ws.update(cx, |ws, _| ws.active),
+        ws.update(cx, |ws, _| ws.active_ix()),
         1,
         "the drag switched tabs"
     );

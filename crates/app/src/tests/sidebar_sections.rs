@@ -444,7 +444,7 @@ fn wheel_on_stack(cx: &mut VisualTestContext, notches: f32) {
 fn the_tabs_stack_when_the_sidebar_is_short(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     open_tabs(&ws, cx, 6);
-    let active = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.active);
+    let active = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.active_ix());
     assert_eq!(active(cx), 6);
     assert!(!drawn(cx, "tab-stack"), "room for all of them");
     assert!(!drawn(cx, "tabs-count"));

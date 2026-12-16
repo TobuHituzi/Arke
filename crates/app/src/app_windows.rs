@@ -224,7 +224,7 @@ pub(crate) fn open_explorer_window(
             && bench.is_none()
             && start != settings::StartLocation::LastSession)
             .then(|| store.settings.last_pinned_tabs())
-            .filter(|s| !s.tabs.is_empty());
+            .filter(|s| s.panes.iter().any(|g| !g.tabs.is_empty()));
         // Window position: the first window uses the last one; later windows are centered instead
         // of stacking.
         let place = (first_window && bench.is_none())

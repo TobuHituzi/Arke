@@ -206,7 +206,28 @@ fn saving_a_workspace_redraws_every_window(cx: &mut TestAppContext) {
         WorkspaceStore::global(cx).update(cx, |s, cx| {
             s.update(
                 |w| {
-                    let _ = w.save("Redraw", vec![saved_tab(r"C:\a", false)], 0);
+                    let _ = w.save(
+                        "Redraw",
+                        vec![
+                            crate::settings::SessionPaneGroup {
+                                tabs: vec![crate::settings::SessionTabV2 {
+                                    path: PathBuf::from(r"C:\a"),
+                                    pinned: false,
+                                    name: None,
+                                    home: false,
+                                    page: None,
+                                    expanded: Vec::new(),
+                                    other: serde_json::Map::new(),
+                                }],
+                                active: 0,
+                                other: serde_json::Map::new(),
+                            },
+                            crate::settings::SessionPaneGroup::default(),
+                        ],
+                        0,
+                        0.5,
+                        false,
+                    );
                 },
                 cx,
             );

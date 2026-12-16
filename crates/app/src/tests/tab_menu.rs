@@ -61,10 +61,11 @@ fn shown(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
 /// The name each tab was given, as the session saves it.
 fn given_names(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<Option<String>> {
     ws.update(cx, |ws, cx| {
-        ws.session_snapshot(cx)
+        let snapshot = ws.session_snapshot(cx);
+        snapshot.panes[snapshot.focused_pane]
             .tabs
-            .into_iter()
-            .map(|t| t.name)
+            .iter()
+            .map(|t| t.name.clone())
             .collect()
     })
 }
@@ -82,8 +83,8 @@ fn pin(ws: &Entity<Workspace>, cx: &mut VisualTestContext, ix: usize) {
     cx.run_until_parked();
 }
 
-/// "Close tabs to the right" says "below" in the vertical list, closes the tabs after the one
-/// asked, and is not offered where there is nothing after it (#457).
+/// "Close tabs to the right" closes the tabs after the one asked, and is not offered where
+/// there is nothing after it (#457). (The vertical list that once said "below" is gone.)
 #[gpui::test]
 fn close_tabs_to_the_right_closes_what_follows(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx, &[r"C:\a", r"C:\b", r"C:\c", r"C:\d"]);
@@ -101,15 +102,16 @@ fn close_tabs_to_the_right_closes_what_follows(cx: &mut TestAppContext) {
         "nothing is after the last tab"
     );
 
+    // The vertical layout is ignored now (tabs are always on top): the label stays "right".
     layout(cx, TabLayout::Vertical);
     let labels = menu(cx, 1);
     assert!(
-        labels.contains(&below) && !labels.contains(&right),
+        labels.contains(&right) && !labels.contains(&below),
         "{labels:?}"
     );
-    side_menus::run_tab_menu(cx, 1, &below);
+    side_menus::run_tab_menu(cx, 1, &right);
     assert_eq!(shown(&ws, cx), [r"C:\a", r"C:\b"]);
-    assert_eq!(ws.update(cx, |ws, _| ws.active), 1, "the tab asked stays");
+    assert_eq!(ws.update(cx, |ws, _| ws.active_ix()), 1, "the tab asked stays");
 }
 
 /// The tabs closed to the right are brought back by Ctrl+Shift+T, and the pinned ones after the
@@ -162,11 +164,11 @@ fn close_duplicate_tabs_keeps_the_first_of_each_folder(cx: &mut TestAppContext) 
 fn close_duplicate_tabs_keeps_the_active_one(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx, &[r"C:\Work", r"C:\Other", r"c:\work"]);
     // The last tab (c:\work) is the active one.
-    assert_eq!(ws.update(cx, |ws, _| ws.active), 2);
+    assert_eq!(ws.update(cx, |ws, _| ws.active_ix()), 2);
     ws.update_in(cx, Workspace::close_duplicate_tabs);
     cx.run_until_parked();
     assert_eq!(shown(&ws, cx), [r"C:\Other", r"c:\work"]);
-    assert_eq!(ws.update(cx, |ws, _| ws.active), 1, "still the active tab");
+    assert_eq!(ws.update(cx, |ws, _| ws.active_ix()), 1, "still the active tab");
 }
 
 /// A pinned tab is never closed as a duplicate, and an unpinned tab on its folder is.
@@ -272,7 +274,7 @@ fn the_name_is_saved_and_loaded(cx: &mut TestAppContext) {
         expanded: Vec::new(),
         other: serde_json::Map::new(),
     };
-    let session = Session {
+    let session = Session { panes: Vec::new(), focused_pane: 0, ratio: 0.5, synced: false,
         workspace: None,
         tabs: vec![tab(r"C:\p", true, Some("Docs")), tab(r"C:\q", false, None)],
         active: 0,

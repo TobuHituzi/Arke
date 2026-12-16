@@ -55,25 +55,21 @@ impl Workspace {
     }
 
     fn pane_of(&self, id: EntityId) -> Option<(usize, usize)> {
-        self.tabs.iter().enumerate().find_map(|(t, tab)| {
-            tab.panes
-                .iter()
-                .position(|p| p.view.entity_id() == id)
-                .map(|p| (t, p))
-        })
+        self.locate_id(id)
     }
 
     /// Records a change of the active pane as a step. Called wherever the active pane may change.
     pub(super) fn note_active(&mut self, cx: &mut Context<Self>) {
         let now = self.active_view().entity_id();
         let before = self.nav.last_active.replace(now);
-        // Only a change of tab is a step: moving between the sides of a split view is not.
+        // Only a change of tab within one pane is a step: giving the other pane the
+        // keyboard is not.
         if let Some(before) = before
             && before != now
             && !self.nav.replaying
             && self
                 .pane_of(before)
-                .is_some_and(|(tab, _)| tab != self.active)
+                .is_some_and(|(side, _)| side == self.focused)
         {
             self.nav.timeline.record_switch(before, now);
             self.sync_nav_buttons(cx);
@@ -114,14 +110,14 @@ impl Workspace {
             };
             match step {
                 Step::Nav(id) => {
-                    let Some((t, p)) = self.pane_of(id) else {
+                    let Some((side, ix)) = self.pane_of(id) else {
                         continue;
                     };
-                    let view = self.tabs[t].panes[p].view.clone();
+                    let view = self.panes[side].tabs[ix].view.clone();
                     if !Self::pane_can(&view, back, cx) {
                         continue;
                     }
-                    self.replay_activate(t, p, window, cx);
+                    self.replay_activate(side, ix, window, cx);
                     view.update(cx, |e, cx| {
                         if back {
                             e.go_back(&GoBack, window, cx);
@@ -132,10 +128,10 @@ impl Workspace {
                     break;
                 }
                 Step::Switch { from, to } => {
-                    let Some((t, p)) = self.pane_of(if back { from } else { to }) else {
+                    let Some((side, ix)) = self.pane_of(if back { from } else { to }) else {
                         continue;
                     };
-                    self.replay_activate(t, p, window, cx);
+                    self.replay_activate(side, ix, window, cx);
                     break;
                 }
             }
@@ -311,14 +307,14 @@ impl Workspace {
         let (to, loc) = match step {
             Step::Nav(id) if id == pane => return None,
             Step::Nav(id) => {
-                let (t, p) = self.pane_of(id)?;
-                let view = self.tabs[t].panes[p].view.read(cx);
+                let (side, ix) = self.pane_of(id)?;
+                let view = self.panes[side].tabs[ix].view.read(cx);
                 (id, view.history_menu(back).into_iter().next()?)
             }
             Step::Switch { from, to } => {
                 let id = if back { from } else { to };
-                let (t, p) = self.pane_of(id)?;
-                let view = self.tabs[t].panes[p].view.read(cx);
+                let (side, ix) = self.pane_of(id)?;
+                let view = self.panes[side].tabs[ix].view.read(cx);
                 let here = match view.page() {
                     Some(shown) => arke_core::Location::Page(shown),
                     None => arke_core::Location::Folder(view.display_path()?.to_path_buf()),
@@ -337,7 +333,7 @@ impl Workspace {
         let usable = |step: &&Step<EntityId>| match **step {
             Step::Nav(id) => self
                 .pane_of(id)
-                .is_some_and(|(t, p)| Self::pane_can(&self.tabs[t].panes[p].view, back, cx)),
+                .is_some_and(|(side, ix)| Self::pane_can(&self.panes[side].tabs[ix].view, back, cx)),
             Step::Switch { from, to } => self.pane_of(if back { from } else { to }).is_some(),
         };
         if back {
@@ -380,18 +376,18 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((t, p)) = self.pane_of(pane) else {
+        let Some((side, ix)) = self.pane_of(pane) else {
             return;
         };
-        let view = self.tabs[t].panes[p].view.clone();
+        let view = self.panes[side].tabs[ix].view.clone();
         let Some(steps) = view.read(cx).history_steps_to(back, steps, target) else {
             return;
         };
         if !view.update(cx, |e, cx| e.go_to_history(back, steps, cx)) {
             return;
         }
-        if (t, p) != (self.active, self.tabs[t].active_pane) {
-            self.replay_activate(t, p, window, cx);
+        if (side, ix) != (self.focused, self.panes[self.focused].active) {
+            self.replay_activate(side, ix, window, cx);
         }
         self.sync_nav_buttons(cx);
     }
@@ -425,9 +421,9 @@ impl Workspace {
         view.read(cx).can_go(back)
     }
 
-    fn replay_activate(&mut self, t: usize, p: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn replay_activate(&mut self, side: usize, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.nav.replaying = true;
-        self.activate_pane(t, p, window, cx);
+        self.activate_in(side, ix, window, cx);
         self.nav.replaying = false;
     }
 
@@ -441,11 +437,7 @@ impl Workspace {
     pub(super) fn sync_nav_buttons(&self, cx: &mut Context<Self>) {
         let global =
             Self::across_tabs(cx).then(|| (self.can_step(true, cx), self.can_step(false, cx)));
-        let views: Vec<_> = self
-            .tabs
-            .iter()
-            .flat_map(|t| t.panes.iter().map(|p| p.view.clone()))
-            .collect();
+        let views: Vec<_> = self.all_views();
         for view in views {
             view.update(cx, |e, cx| {
                 if e.global_nav != global {

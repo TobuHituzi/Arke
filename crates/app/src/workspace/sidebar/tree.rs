@@ -1169,11 +1169,7 @@ impl Workspace {
     /// An operation took `gone` away: every pane showing one of them, or a folder inside one, in
     /// any tab, lists its folder again and so goes up to the nearest folder still there.
     pub(crate) fn relist_gone_folders(&mut self, gone: &[PathBuf], cx: &mut Context<Self>) {
-        let views: Vec<_> = self
-            .tabs
-            .iter()
-            .flat_map(|t| t.panes.iter().map(|p| p.view.clone()))
-            .collect();
+        let views: Vec<_> = self.all_views();
         for view in views {
             view.update(cx, |v, cx| v.relist_if_gone(gone, cx));
         }

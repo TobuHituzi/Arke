@@ -366,10 +366,11 @@ impl Workspace {
         }
     }
 
-    /// Whether tab `ix` on top shows its close button: it is the active tab, or the pointer rests
-    /// on it.
-    pub(super) fn strip_close_shown(&self, ix: usize) -> bool {
-        ix == self.active || self.strip.hovered.get() == Some(ix)
+    /// Whether tab `(side, ix)` on top shows its close button: it is its pane's active tab and
+    /// that pane is focused, or the pointer rests on it in this (the focused pane's) strip.
+    pub(super) fn strip_close_shown(&self, side: usize, ix: usize) -> bool {
+        (side == self.focused && ix == self.panes[side].active)
+            || (side == self.focused && self.strip.hovered.get() == Some(ix))
     }
 
     /// A click on the strip's top edge (maximized, tabs in the title bar): the tab under the
@@ -380,7 +381,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let places: Vec<(Pixels, Pixels)> = (0..self.tabs.len())
+        let places: Vec<(Pixels, Pixels)> = (0..self.panes[self.focused].tabs.len())
             .map(|ix| {
                 self.strip
                     .scroll

@@ -19,18 +19,18 @@ pub(super) struct TabRename {
 }
 
 impl Workspace {
-    /// Starts renaming tab `ix` if it is a pinned tab showing one folder; any other tab is left
-    /// alone.
+    /// Starts renaming tab `(side, ix)` if it is a pinned tab; any other tab is left alone.
     pub(super) fn start_tab_rename(
         &mut self,
+        side: usize,
         ix: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(tab) = self.tabs.get(ix).filter(|t| t.pinned && !t.is_split()) else {
+        let Some(tab) = self.panes[side].tabs.get(ix).filter(|t| t.pinned) else {
             return;
         };
-        if self.page_title(tab.view().entity_id()).is_some() {
+        if self.page_title(tab.view.entity_id()).is_some() {
             return;
         }
         // The box is drawn on the strip or in the full sidebar, so one of them has to show.
@@ -43,7 +43,7 @@ impl Workspace {
             return;
         }
         let id = tab.id;
-        let default = tab.view().read(cx).tab_title().to_string();
+        let default = tab.view.read(cx).tab_title().to_string();
         let text = tab.name.clone().unwrap_or_else(|| default.clone());
         let input = cx.new(|cx| {
             let mut input = TextInput::new("", cx);
@@ -84,8 +84,14 @@ impl Workspace {
         };
         let typed = rename.input.read(cx).committed_text().trim().to_owned();
         let name = (!typed.is_empty() && typed != rename.default).then_some(typed);
-        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == rename.id && t.pinned) {
-            tab.name = name;
+        for group in &mut self.panes {
+            if let Some(tab) = group
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == rename.id && t.pinned)
+            {
+                tab.name = name.clone();
+            }
         }
         self.focus_active(window, cx);
         cx.notify();

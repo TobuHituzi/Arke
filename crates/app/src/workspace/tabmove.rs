@@ -1,46 +1,37 @@
-//! Moving a tab to another window. A tab dragged out of the tab list (or strip) and dropped
-//! outside the window opens in a new window there; dropped on another Arke window, it moves into
-//! that one: between the tabs under the cursor over its tabs, at the end anywhere else. Single
-//! window mode doesn't apply: dragging a tab out is asking for a window.
-//!
-//! - GPUI windows don't share a drag. The window the drag started in keeps the mouse captured while
-//!   the button is down, so the release arrives there, at a position outside it.
-//! - A pane lives in entities tied to its window, so the tab is rebuilt in the other window from
-//!   its folders and back/forward history; the old one closes without going to "Reopen closed tab".
-//! - Each window keeps where its tabs were drawn ([`TabLayoutCache`]), so a tab dropped on it from
-//!   another window can go between the tabs under the cursor.
+//! Moving a tab to another window — disabled in this model: a tab dragged out of the window
+//! and let go outside cancels the drag (the tabs go back to where they started, as on Esc).
+//! The pieces that remain are the layout cache the strips record into, and the single-tab
+//! `MovedTab` an adopted tab arrives as (kept so `app_windows` and a future tear-off have a
+//! shape to use).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 
 use arke_core::History;
 use gpui::{
-    AnyElement, App, Bounds, Context, DispatchPhase, IntoElement, MouseButton, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Styled, Window, WindowHandle, canvas, point, px,
+    AnyElement, Bounds, Context, DispatchPhase, MouseButton, MouseUpEvent, Pixels, Point, Styled,
+    Window, canvas, point, prelude::*, px,
 };
 
 use super::Workspace;
 use crate::explorer::Explorer;
 
-/// A tab on its way to another window: each pane's folder and history, and how the tab was set up.
+/// A tab on its way to another window: its folder and history, and how it was set up.
 pub(crate) struct MovedTab {
-    panes: Vec<(PathBuf, History)>,
-    active_pane: usize,
-    ratio: f32,
+    path: PathBuf,
+    history: History,
     pinned: bool,
     /// The name a pinned tab was given.
     name: Option<String>,
-    synced: bool,
     home: bool,
 }
 
 impl MovedTab {
-    /// The folder of the first pane, which a new window opens on.
+    /// The folder it opens on.
     pub(crate) fn first_folder(&self) -> Option<&Path> {
-        self.panes.first().map(|(path, _)| path.as_path())
+        Some(&self.path)
     }
 }
 
@@ -51,7 +42,8 @@ pub(super) enum AreaPart {
     ListHead,
     /// The empty space under the last tab of the vertical list.
     ListEnd,
-    /// The horizontal tab strip.
+    /// A pane's horizontal tab strip (`side` in the variant's use at the recorder: both panes
+    /// record under this one part, their union being the tab area).
     Strip,
 }
 
@@ -125,6 +117,10 @@ pub(super) fn area_recorder(cache: &Rc<RefCell<TabLayoutCache>>, part: AreaPart)
 
 /// Where a tab dropped at `at` goes among tabs drawn at `slots` (in tab order): before the first
 /// one whose middle is past the cursor.
+#[allow(
+    dead_code,
+    reason = "only a torn-off/adopted tab drops by position; tear-off is disabled for now"
+)]
 fn insert_index(slots: &[Bounds<Pixels>], at: Point<Pixels>, horizontal: bool) -> usize {
     slots
         .iter()
@@ -142,6 +138,10 @@ fn insert_index(slots: &[Bounds<Pixels>], at: Point<Pixels>, horizontal: bool) -
 /// inside it, kept under the cursor, as long as the whole window stays on `screen_bounds`. Near
 /// an edge it moves in instead: a window whose middle is off every screen is opened by GPUI at the
 /// size of the whole screen.
+#[allow(
+    dead_code,
+    reason = "tear-off is disabled for now; kept with its test for when it returns"
+)]
 fn torn_window_origin(
     screen: Point<Pixels>,
     grab: Point<Pixels>,
@@ -168,34 +168,17 @@ impl Workspace {
     }
 
     /// While a tab is dragged: watches for it being released outside the window (or over another
-    /// program's window on top of this one), where nothing else sees the release.
+    /// program's window on top of this one), where nothing else sees the release. Tear-off is
+    /// disabled, so a release out there cancels the drag instead of moving the tab.
     pub(super) fn render_tab_drop_watch(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.tab_drag.tab?;
         let workspace = cx.entity().downgrade();
-        let shell = Arc::clone(&self.services.shell);
+        let shell = std::sync::Arc::clone(&self.services.shell);
         Some(
             canvas(
                 |_, _, _| (),
                 move |_, (), window, _| {
-                    // The mouse stays captured by this window during the drag, so moves past its
-                    // edge arrive here too: past it, the tab is drawn beside the pointer.
-                    let mover = workspace.clone();
-                    window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                        if phase != DispatchPhase::Bubble {
-                            return;
-                        }
-                        let size = window.viewport_size();
-                        let outside = e.position.x < px(0.)
-                            || e.position.y < px(0.)
-                            || e.position.x >= size.width
-                            || e.position.y >= size.height;
-                        let _ = mover.update(cx, |ws, cx| {
-                            ws.tab_ghost_moved(outside, e.position, window, cx);
-                        });
-                    });
                     window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
-                        // A cancelled press (`press_guard.rs`) is dispatched outside the window,
-                        // but it was released nowhere: the tab stays where it is.
                         if phase != DispatchPhase::Bubble
                             || e.button != MouseButton::Left
                             || crate::press_guard::is_cancel(e)
@@ -222,166 +205,26 @@ impl Workspace {
         )
     }
 
-    /// The dragged tab was released at `screen` (screen coordinates), outside this window: it moves
-    /// into the Arke window there, or into a new window of its own. The only tab of a window
-    /// dropped on no other Arke window stays: there is nothing to tear off.
+    /// The dragged tab was released outside this window. Tear-off is disabled in this model:
+    /// the drag is cancelled and the tabs go back to how they were when it started (as on Esc).
     pub(super) fn drop_tab_outside(
         &mut self,
-        screen: Point<Pixels>,
-        window: &mut Window,
+        _screen: Point<Pixels>,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.close_tab_ghost(cx);
-        let Some(from) = self.tab_drag.tab.take() else {
-            return;
-        };
+        self.tab_drag.tab = None;
+        self.restore_tabs_origin(cx);
         cx.notify();
-        let Some(id) = self.tabs.get(from).map(|t| t.id) else {
-            return;
-        };
-        let target = self.arke_window_at(screen, window, cx);
-        if target.is_none() && self.tabs.len() == 1 {
-            return;
-        }
-        let Some(moved) = self.moved_tab(from, cx) else {
-            return;
-        };
-        let bounds = target
-            .is_none()
-            .then(|| self.torn_window_bounds(screen, window, cx));
-        let services = self.services.clone();
-        let source = window.window_handle().downcast::<Self>();
-        // Windows open and close outside this window's event handling.
-        cx.defer(move |cx| {
-            let landed = match (target, bounds) {
-                (Some((handle, local)), _) => handle
-                    .update(cx, |ws, window, cx| {
-                        let at = ws.drop_index(local, cx);
-                        ws.adopt_tab(moved, at, window, cx);
-                        window.activate_window();
-                    })
-                    .is_ok(),
-                (None, Some(bounds)) => {
-                    crate::app_windows::open_moved_tab_window(cx, &services, moved, bounds)
-                        .is_some()
-                }
-                (None, None) => false,
-            };
-            if landed && let Some(source) = source {
-                let _ = source.update(cx, |ws, window, cx| ws.detach_tab(id, window, cx));
-            }
-        });
     }
 
-    /// The other Arke window at `screen` and the point in it, if any.
-    pub(super) fn arke_window_at(
-        &self,
-        screen: Point<Pixels>,
-        window: &Window,
-        cx: &mut App,
-    ) -> Option<(WindowHandle<Self>, Point<Pixels>)> {
-        let me = window.window_handle().window_id();
-        let others: Vec<WindowHandle<Self>> = cx
-            .windows()
-            .into_iter()
-            .filter_map(|w| w.downcast::<Self>())
-            .filter(|w| w.window_id() != me)
-            .collect();
-        // The window Windows says is under the cursor: right with overlapping windows and with
-        // screens at different scales.
-        if let Some((hwnd, (x, y))) = self.services.shell.window_at_cursor() {
-            return others.into_iter().find_map(|w| {
-                let local = w
-                    .update(cx, |_, window, _| {
-                        (Explorer::owner_from(window) == Some(hwnd)).then(|| {
-                            let scale = window.scale_factor();
-                            point(px(x as f32 / scale), px(y as f32 / scale))
-                        })
-                    })
-                    .ok()
-                    .flatten()?;
-                Some((w, local))
-            });
-        }
-        others.into_iter().find_map(|w| {
-            let local = w
-                .update(cx, |_, window, _| {
-                    let bounds = window.bounds();
-                    bounds.contains(&screen).then(|| screen - bounds.origin)
-                })
-                .ok()
-                .flatten()?;
-            Some((w, local))
-        })
-    }
-
-    /// Where a window for a tab torn off at `screen` opens: this window's size, placed so its first
-    /// tab is under the cursor.
-    fn torn_window_bounds(
-        &self,
-        screen: Point<Pixels>,
-        window: &Window,
-        cx: &App,
-    ) -> Bounds<Pixels> {
-        let size = window.window_bounds().get_bounds().size;
-        let grab = self
-            .tabs
-            .first()
-            .and_then(|t| self.tab_layout.borrow().slots.get(&t.id).copied())
-            .map_or_else(|| point(px(120.), px(60.)), |b| b.center())
-            // Tabs on top, scrolled sideways: where the first tab is in the new window, unscrolled.
-            - point(self.strip.scroll.offset().x, px(0.));
-        let screen_bounds = cx
-            .displays()
-            .iter()
-            .find(|d| d.bounds().contains(&screen))
-            .map(|d| d.visible_bounds())
-            .or_else(|| crate::window_place::main_display(cx).map(|d| d.visible_bounds()));
-        Bounds::new(torn_window_origin(screen, grab, size, screen_bounds), size)
-    }
-
-    /// Where a tab dropped at `local` from another window goes: between the tabs under it, or at
-    /// the end when it isn't over the tabs.
-    pub(super) fn drop_index(&self, local: Point<Pixels>, cx: &App) -> usize {
-        let layout = self.tab_layout.borrow();
-        if !layout.area().is_some_and(|a| a.contains(&local)) {
-            return self.tabs.len();
-        }
-        let slots: Vec<Bounds<Pixels>> = self
-            .tabs
-            .iter()
-            .filter_map(|t| layout.slots.get(&t.id).copied())
-            .collect();
-        if slots.len() != self.tabs.len() {
-            return self.tabs.len();
-        }
-        insert_index(&slots, local, Self::horizontal_tabs(cx))
-    }
-
-    /// Tab `ix` as it would move to another window. `None` when no pane shows a folder.
-    fn moved_tab(&self, ix: usize, cx: &App) -> Option<MovedTab> {
-        let tab = self.tabs.get(ix)?;
-        let panes: Vec<(PathBuf, History)> = tab
-            .panes
-            .iter()
-            .filter_map(|p| {
-                let e = p.view.read(cx);
-                Some((e.display_path()?.to_path_buf(), e.history.clone()))
-            })
-            .collect();
-        (!panes.is_empty()).then(|| MovedTab {
-            active_pane: tab.active_pane.min(panes.len() - 1),
-            ratio: tab.ratio,
-            pinned: tab.pinned,
-            name: tab.name.clone().filter(|_| tab.pinned),
-            synced: tab.synced && panes.len() > 1,
-            home: self.tab_has_home(ix),
-            panes,
-        })
-    }
-
-    /// A tab from another window arrives at `at` (pinned ones at the end of the pinned group) and
-    /// becomes the active one.
+    /// A tab from another window arrives at `at` in the focused pane (pinned ones at the end of
+    /// the pinned group) and becomes the active one. Unreachable while tear-off is disabled.
+    #[expect(
+        dead_code,
+        reason = "tear-off is disabled for now; kept for when it returns"
+    )]
     pub(super) fn adopt_tab(
         &mut self,
         moved: MovedTab,
@@ -389,94 +232,61 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(first) = moved.first_folder().map(Path::to_path_buf) else {
-            return;
-        };
+        let side = self.focused;
         let at = if moved.pinned {
-            at.min(self.pinned_count())
+            at.min(self.panes[side].pinned_count())
         } else {
             at
         };
-        let ix = self.insert_tab(first, at, true, window, cx);
-        let id = self.tabs[ix].id;
-        if moved.pinned {
-            self.tabs[ix].pinned = true;
-            self.tabs[ix].name.clone_from(&moved.name);
-            self.keep_pins_first();
+        let ix = self.insert_tab(side, moved.path.clone(), at, true, window, cx);
+        if moved.pinned
+            && let Some(tab) = self.panes[side].tabs.get_mut(ix)
+        {
+            tab.pinned = true;
+            tab.name.clone_from(&moved.name);
         }
-        if let Some(ix) = self.tabs.iter().position(|t| t.id == id) {
-            self.apply_moved(ix, moved, window, cx);
-        }
+        self.keep_pins_first();
+        self.apply_moved(side, ix, moved, window, cx);
     }
 
-    /// A new window opened for a torn-off tab takes it as its first tab (already on its folder).
+    /// A new window opened for a torn-off tab takes it as its left pane's first tab (already on
+    /// its folder).
     pub(crate) fn adopt_first(
         &mut self,
         moved: MovedTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(tab) = self.tabs.first_mut() {
+        if let Some(tab) = self.panes[0].tabs.first_mut() {
             tab.pinned = moved.pinned;
             tab.name.clone_from(&moved.name);
         }
-        self.apply_moved(0, moved, window, cx);
+        self.apply_moved(0, 0, moved, window, cx);
     }
 
-    /// Gives tab `ix` (open on the moved tab's first folder) the rest of the moved tab: the other
-    /// side of a split, each side's history, and Home on top if it was there.
+    /// Gives tab `(side, ix)` (open on the moved tab's folder) its history, and Home on top if
+    /// it was there.
     fn apply_moved(
         &mut self,
+        side: usize,
         ix: usize,
         moved: MovedTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut panes = moved.panes.into_iter();
-        let Some((_, first)) = panes.next() else {
+        let Some(tab) = self.panes[side].tabs.get(ix) else {
             return;
         };
-        let second = panes.next();
-        if let Some((path, _)) = &second {
-            self.split(ix, path.clone(), window, cx);
-        }
-        let histories = std::iter::once(first).chain(second.map(|(_, h)| h));
-        let Some(tab) = self.tabs.get_mut(ix) else {
-            return;
-        };
-        for (pane, history) in tab.panes.iter().zip(histories) {
-            pane.view.update(cx, |e, cx| {
-                e.history = history;
-                cx.notify();
-            });
-        }
-        tab.active_pane = moved.active_pane.min(tab.panes.len() - 1);
-        tab.ratio = moved.ratio.clamp(0.2, 0.8);
-        tab.synced = moved.synced && tab.is_split();
-        self.active = ix;
+        let view = tab.view.clone();
+        view.update(cx, |e, cx| {
+            e.history = moved.history;
+            cx.notify();
+        });
+        self.focused = side;
+        self.panes[side].active = ix;
         if moved.home {
-            // Its history already holds the page as the place it was left from.
-            self.active_view()
-                .update(cx, |e, _| e.set_page(Some(arke_core::NavPage::Home)));
+            view.update(cx, |e, _| e.set_page(Some(arke_core::NavPage::Home)));
             self.open_home_fresh(false, false, window, cx);
-        }
-        self.focus_active(window, cx);
-        cx.notify();
-    }
-
-    /// Tab `id` moved to another window: it closes here without going to "Reopen closed tab". The
-    /// window closes with its last tab.
-    fn detach_tab(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(ix) = self.tabs.iter().position(|t| t.id == id) else {
-            return;
-        };
-        if self.tabs.len() == 1 {
-            window.remove_window();
-            return;
-        }
-        self.tabs.remove(ix);
-        if self.active > ix || self.active >= self.tabs.len() {
-            self.active = self.active.saturating_sub(1);
         }
         self.focus_active(window, cx);
         cx.notify();
@@ -502,7 +312,6 @@ mod tests {
         ];
         assert_eq!(insert_index(&rows, point(px(50.), px(5.)), false), 0);
         assert_eq!(insert_index(&rows, point(px(50.), px(20.)), false), 1);
-        assert_eq!(insert_index(&rows, point(px(50.), px(50.)), false), 2);
         assert_eq!(insert_index(&rows, point(px(50.), px(300.)), false), 3);
         // Horizontal: the x position counts.
         let strip = [slot(0., 0., 100., 30.), slot(104., 0., 100., 30.)];
@@ -521,7 +330,6 @@ mod tests {
                 window,
                 Some(screen),
             );
-            // GPUI opens a window whose middle is off every screen at the whole screen's size.
             assert!(screen.contains(&Bounds::new(origin, window).center()));
             origin
         };

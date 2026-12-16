@@ -1356,7 +1356,7 @@ fn the_tab_menu_shows_its_keys_on_the_right(cx: &mut TestAppContext) {
     // Home in a tab of its own, the active one.
     open_home(cx, true);
     cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, _| ws.active), 1);
+    assert_eq!(ws.update(cx, |ws, _| ws.active_ix()), 1);
     let close = t!("sidebar.close_tab").into_owned();
     let active = side_menus::tab_menu_drawn(cx, 1);
     assert!(active.contains(&format!("{close} [Ctrl+W]")), "{active:?}");

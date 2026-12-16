@@ -166,14 +166,12 @@ impl Workspace {
                 });
             }
             SidebarAction::OpenInNewTab(path) => {
-                let at = self.tabs.len();
+                let at = self.panes[self.focused].tabs.len();
                 self.open_folder_tab(path, at, true, window, cx);
             }
             SidebarAction::OpenInNewWindow(path) => crate::instance::open_new_window(Some(path)),
             SidebarAction::OpenInSplit(path) => {
-                let tab_ix = self.active;
-                let from_pane = self.tabs[tab_ix].active_pane;
-                self.open_in_split(tab_ix, from_pane, path, window, cx);
+                self.open_in_split(self.focused, path, window, cx);
             }
             SidebarAction::TogglePin(path) => {
                 let places = Arc::clone(&self.active_view().read(cx).places);
@@ -236,23 +234,26 @@ impl Workspace {
             SidebarAction::TimelineStep { back, to, .. } => {
                 self.timeline_step_to(back, to, window, cx);
             }
-            SidebarAction::CloseTab(ix) => self.close_tab(ix, window, cx),
-            SidebarAction::DuplicateTab(ix) => self.duplicate_tab(ix, window, cx),
-            SidebarAction::CloseOtherTabs(ix) => self.close_other_tabs(ix, window, cx),
-            SidebarAction::CloseAllTabs => self.close_all_tabs(window, cx),
-            SidebarAction::CloseTabsAfter(ix) => self.close_tabs_after(ix, window, cx),
-            SidebarAction::CloseDuplicateTabs => self.close_duplicate_tabs(window, cx),
-            SidebarAction::RenameTab(ix) => self.start_tab_rename(ix, window, cx),
-            SidebarAction::TogglePinTab(ix) => self.toggle_pin(ix, cx),
+            SidebarAction::CloseTab(side, ix) => self.close_tab_in(side, ix, window, cx),
+            SidebarAction::DuplicateTab(side, ix) => {
+                self.duplicate_tab_in(side, ix, window, cx)
+            }
+            SidebarAction::CloseOtherTabs(side, ix) => {
+                self.close_other_tabs_in(side, ix, window, cx)
+            }
+            SidebarAction::CloseAllTabs(side) => self.close_all_tabs_in(side, window, cx),
+            SidebarAction::CloseTabsAfter(side, ix) => {
+                self.close_tabs_after_in(side, ix, window, cx)
+            }
+            SidebarAction::CloseDuplicateTabs(side) => {
+                self.close_duplicate_tabs_in(side, window, cx)
+            }
+            SidebarAction::RenameTab(side, ix) => self.start_tab_rename(side, ix, window, cx),
+            SidebarAction::TogglePinTab(side, ix) => self.toggle_pin_in(side, ix, cx),
             SidebarAction::ReopenClosedTab => {
                 self.reopen_closed_tab(&super::super::ReopenClosedTab, window, cx);
             }
-            SidebarAction::Unsplit(ix) => {
-                let keep = self.tabs.get(ix).map_or(0, |t| t.active_pane);
-                self.unsplit(ix, keep, window, cx);
-            }
-            SidebarAction::CloseSide(ix) => self.close_side(ix, window, cx),
-            SidebarAction::SwitchToTab(ix) => self.activate(ix, window, cx),
+            SidebarAction::SwitchToTab(side, ix) => self.activate_in(side, ix, window, cx),
             SidebarAction::NewTab => {
                 self.open_palette(&super::super::OpenPalette, window, cx);
             }
@@ -332,11 +333,7 @@ impl Workspace {
     /// the drive busy. Used by Arke's own eject and when Windows asks to remove the drive.
     pub(crate) fn leave_drive(&mut self, drive: &Path, cx: &mut Context<Self>) {
         let home = super::super::home();
-        let views: Vec<_> = self
-            .tabs
-            .iter()
-            .flat_map(|t| t.panes.iter().map(|p| p.view.clone()))
-            .collect();
+        let views: Vec<_> = self.all_views();
         for view in views {
             let on_drive = view
                 .read(cx)
@@ -518,9 +515,9 @@ impl Workspace {
         cx.spawn(async move |this, cx| match rx.recv_async().await {
             Ok(Ok(true)) => {
                 let _ = this.update(cx, |this, cx| {
-                    for tab in &this.tabs {
-                        for pane in &tab.panes {
-                            pane.view.read(cx).reload_places();
+                    for group in &this.panes {
+                        for tab in &group.tabs {
+                            tab.view.read(cx).reload_places();
                         }
                     }
                 });

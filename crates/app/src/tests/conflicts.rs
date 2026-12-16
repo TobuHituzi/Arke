@@ -456,14 +456,14 @@ fn a_question_from_a_tab_in_the_background_brings_it_forward(cx: &mut TestAppCon
     });
     let second = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &second, "load", loaded(r"C:\dst"));
-    assert_eq!(ws.update(cx, |ws, _| ws.active), 1);
+    assert_eq!(ws.update(cx, |ws, _| ws.active_ix()), 1);
 
     first.update(cx, |v, cx| {
         v.run_transfer(everything(), PathBuf::from(r"C:\dst"), false, cx);
     });
     wait_until(cx, &first, "asks", |v| v.conflict_rows().is_some());
     assert_eq!(
-        ws.update(cx, |ws, _| ws.active),
+        ws.update(cx, |ws, _| ws.active_ix()),
         0,
         "the tab that asks comes forward"
     );

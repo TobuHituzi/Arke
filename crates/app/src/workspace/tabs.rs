@@ -1,5 +1,7 @@
 //! Tabs: opening, switching, closing and reopening them (Ctrl+Shift+T), pinning and reordering
-//! them, and opening the folders clicked in the sidebar.
+//! them, and opening the folders clicked in the sidebar. Everything is scoped to one pane: a
+//! tab is addressed by `(side, ix)` — which of the window's two panes, and where in it. The
+//! plain `ix`-only helpers act in the focused pane.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -7,23 +9,21 @@ use std::time::Instant;
 use arke_core::NavKind;
 use gpui::{App, Context, Entity, Focusable, KeyDownEvent, Window};
 
-use super::{CloseTab, NewTab, NewWindow, NextTab, PrevTab, ReopenClosedTab, Tab, Workspace, home};
+use super::{CloseTab, NewTab, NewWindow, NextTab, PrevTab, ReopenClosedTab, Workspace, home};
 use crate::explorer::Explorer;
 use crate::settings::SettingsStore;
 
 /// Closed tabs remembered for Ctrl+Shift+T.
 const CLOSED_TABS_MAX: usize = 20;
 
-/// A closed tab: folder of each pane, its index, and which pane was active.
+/// A closed tab: its folder, its pane and index, and its pin.
 pub(super) struct ClosedTab {
-    paths: Vec<PathBuf>,
+    side: usize,
+    path: PathBuf,
     at: usize,
-    active_pane: usize,
-    ratio: f32,
     pinned: bool,
     /// The name a pinned tab was given.
     name: Option<String>,
-    synced: bool,
     /// The page the tab showed, which it comes back showing (#660).
     page: Option<ClosedPage>,
 }
@@ -50,7 +50,7 @@ const fn index_after_move(ix: usize, from: usize, to: usize) -> usize {
 }
 
 impl Workspace {
-    /// Inserts a new tab at `at`. Background tabs do not take focus.
+    /// Inserts a new tab in the focused pane at `at`. Background tabs do not take focus.
     pub(crate) fn open_tab(
         &mut self,
         path: PathBuf,
@@ -59,7 +59,20 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.insert_tab(path, at, activate, window, cx);
+        self.insert_tab(self.focused, path, at, activate, window, cx);
+    }
+
+    /// [`Self::open_tab`] in pane `side`.
+    pub(crate) fn open_tab_in(
+        &mut self,
+        side: usize,
+        path: PathBuf,
+        at: usize,
+        activate: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.insert_tab(side, path, at, activate, window, cx);
     }
 
     /// "Open in new tab" and the like: with one tab per folder (a setting, on by default), a tab
@@ -74,18 +87,30 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_folder_tab_in(self.focused, path, at, activate, window, cx);
+    }
+
+    /// [`Self::open_folder_tab`] opening in pane `side` when no tab shows the folder yet.
+    pub(super) fn open_folder_tab_in(
+        &mut self,
+        side: usize,
+        path: PathBuf,
+        at: usize,
+        activate: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if Self::one_tab_per_folder(cx)
-            && let Some((tab, pane)) = self.tab_showing(&path, cx)
+            && let Some((tab_side, tab_ix)) = self.tab_showing(&path, cx)
         {
             if activate {
-                self.activate_pane(tab, pane, window, cx);
+                self.activate_in(tab_side, tab_ix, window, cx);
             } else {
-                // In the background nothing would seem to happen: the tab on it flashes.
-                self.flash_tab(tab, cx);
+                self.flash_tab(tab_side, tab_ix, cx);
             }
             return;
         }
-        self.open_tab(path, at, activate, window, cx);
+        self.open_tab_in(side, path, at, activate, window, cx);
     }
 
     /// Opens `path` in a new tab from the content of tab `opener`: it goes right after that tab,
@@ -93,24 +118,27 @@ impl Workspace {
     /// they were opened. Anything not opened from a tab's content goes at the end instead.
     pub(crate) fn open_child_tab(
         &mut self,
-        opener: usize,
+        opener: (usize, usize),
         path: PathBuf,
         activate: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(opener_id) = self.tabs.get(opener).map(|t| t.id) else {
+        let (side, opener_ix) = opener;
+        let Some(opener_id) = self.panes[side].tabs.get(opener_ix).map(|t| t.id) else {
             return;
         };
-        let at = self.child_slot(opener, opener_id);
-        let before = self.tabs.len();
-        self.open_folder_tab(path, at, activate, window, cx);
-        if self.tabs.len() > before {
+        let at = self.child_slot(side, opener_ix, opener_id);
+        let before = self.panes[side].tabs.len();
+        self.open_folder_tab_in(side, path, at, activate, window, cx);
+        if self.panes[side].tabs.len() > before {
             self.opener_run = if activate {
                 None
             } else {
-                self.tabs
-                    .get(at.clamp(self.pinned_count(), self.tabs.len() - 1))
+                let group = &self.panes[side];
+                group
+                    .tabs
+                    .get(at.clamp(group.pinned_count(), group.tabs.len() - 1))
                     .map(|t| (opener_id, t.id))
             };
         }
@@ -125,7 +153,7 @@ impl Workspace {
     pub(super) fn open_locations(
         &mut self,
         source: &Entity<Explorer>,
-        opener: usize,
+        opener: (usize, usize),
         folders: &[(PathBuf, Vec<std::sync::Arc<str>>)],
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -141,28 +169,28 @@ impl Workspace {
                 });
                 continue;
             }
-            // In the background, so each lands after the one before it.
             self.open_child_tab(opener, dir.clone(), false, window, cx);
-            if let Some((tab, pane)) = self.tab_showing(dir, cx) {
-                let view = self.tabs[tab].panes[pane].view.clone();
+            if let Some((side, ix)) = self.tab_showing(dir, cx) {
+                let view = self.panes[side].tabs[ix].view.clone();
                 view.update(cx, |explorer, cx| {
                     explorer.select_in_folder(dir, names.clone(), cx);
                 });
             }
         }
         if let Some((dir, _)) = folders.first()
-            && let Some((tab, pane)) = self.tab_showing(dir, cx)
+            && let Some((side, ix)) = self.tab_showing(dir, cx)
         {
-            self.activate_pane(tab, pane, window, cx);
+            self.activate_in(side, ix, window, cx);
         }
     }
 
     /// Where the next tab opened from tab `opener` goes: after the last one of its run.
-    fn child_slot(&self, opener: usize, opener_id: u64) -> usize {
-        if opener == self.active
+    fn child_slot(&self, side: usize, opener: usize, opener_id: u64) -> usize {
+        if side == self.focused
+            && self.panes[side].active == opener
             && let Some((run_opener, last)) = self.opener_run
             && run_opener == opener_id
-            && let Some(last_ix) = self.tabs.iter().position(|t| t.id == last)
+            && let Some(last_ix) = self.panes[side].tabs.iter().position(|t| t.id == last)
             && last_ix > opener
         {
             return last_ix + 1;
@@ -170,8 +198,8 @@ impl Workspace {
         opener + 1
     }
 
-    pub(super) fn flash_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(id) = self.tabs.get(ix).map(|t| t.id) else {
+    pub(super) fn flash_tab(&mut self, side: usize, ix: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.panes[side].tabs.get(ix).map(|t| t.id) else {
             return;
         };
         let serial = self.tab_flash.map_or(0, |(_, s)| s.wrapping_add(1));
@@ -181,12 +209,12 @@ impl Workspace {
 
     #[cfg(test)]
     pub(crate) fn tab_flash_for_test(&self, ix: usize) -> Option<u32> {
-        self.tab_flash(ix)
+        self.tab_flash(self.focused, ix)
     }
 
-    /// The flash serial of tab `ix`, if it is flashing.
-    pub(super) fn tab_flash(&self, ix: usize) -> Option<u32> {
-        let id = self.tabs.get(ix)?.id;
+    /// The flash serial of tab `(side, ix)`, if it is flashing.
+    pub(super) fn tab_flash(&self, side: usize, ix: usize) -> Option<u32> {
+        let id = self.panes[side].tabs.get(ix)?.id;
         self.tab_flash
             .filter(|&(flashing, _)| flashing == id)
             .map(|(_, serial)| serial)
@@ -197,44 +225,42 @@ impl Workspace {
             .is_some_and(|g| g.0.read(cx).settings.one_tab_per_folder)
     }
 
-    /// The tab (and side of it) showing `path`, with no page over it.
+    /// The tab showing `path`, with no page over it.
     pub(crate) fn tab_showing(&self, path: &Path, cx: &App) -> Option<(usize, usize)> {
-        self.tabs.iter().enumerate().find_map(|(t, tab)| {
-            tab.panes
-                .iter()
-                .position(|pane| {
-                    self.page_title(pane.view.entity_id()).is_none()
-                        && pane
-                            .view
-                            .read(cx)
-                            .display_path()
-                            .is_some_and(|p| crate::explorer::same_folder(p, path))
-                })
-                .map(|pane| (t, pane))
+        self.panes.iter().enumerate().find_map(|(side, group)| {
+            group.tabs.iter().enumerate().find_map(|(ix, tab)| {
+                (self.page_title(tab.view.entity_id()).is_none()
+                    && tab
+                        .view
+                        .read(cx)
+                        .display_path()
+                        .is_some_and(|p| crate::explorer::same_folder(p, path)))
+                .then_some((side, ix))
+            })
         })
     }
 
-    /// [`Self::open_tab`], returning where the tab went: new tabs never go among the pinned ones.
+    /// [`Self::open_tab`], returning where the tab went in pane `side`: new tabs never go among
+    /// the pinned ones.
     pub(super) fn insert_tab(
         &mut self,
+        side: usize,
         path: PathBuf,
         at: usize,
         activate: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> usize {
-        let pane = self.make_pane(path, None, Instant::now(), window, cx);
-        // A new tab takes its share again.
+        let tab = self.make_tab(path, None, Instant::now(), window, cx);
         self.release_tab_widths();
-        let at = at.clamp(self.pinned_count(), self.tabs.len());
-        self.tabs.insert(at, Tab::new(pane));
+        let at = at.clamp(self.panes[side].pinned_count(), self.panes[side].tabs.len());
+        self.panes[side].tabs.insert(at, tab);
         if activate {
-            self.activate(at, window, cx);
+            self.activate_in(side, at, window, cx);
         } else {
-            if at <= self.active {
-                self.active += 1;
+            if at <= self.panes[side].active {
+                self.panes[side].active += 1;
             }
-            // Explorer::new focuses its own list; give focus back to the active tab.
             self.focus_active(window, cx);
         }
         cx.notify();
@@ -242,54 +268,65 @@ impl Workspace {
     }
 
     /// A drag rested on the tab `id` (`spring.rs`), or ended without a drop after one did: it
-    /// comes to the front. Returns the tab that was in front, if it changed.
+    /// comes to the front (its pane takes the keyboard). Returns the tab that was in front, if
+    /// it changed.
     pub(crate) fn spring_activate(
         &mut self,
         id: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
-        let ix = self.tabs.iter().position(|t| t.id == id)?;
-        if ix == self.active {
+        let (side, ix) = self.find_tab(id)?;
+        if side == self.focused && ix == self.active_ix() {
             return None;
         }
-        let was = self.tabs.get(self.active).map(|t| t.id);
-        self.activate(ix, window, cx);
+        let was = Some(self.panes[self.focused].active_tab().id);
+        self.activate_in(side, ix, window, cx);
         was
     }
 
+    /// Shows tab `ix` of the focused pane.
     pub(crate) fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if ix < self.tabs.len() {
-            if ix != self.active {
-                self.opener_run = None;
-            }
-            self.active = ix;
-            self.focus_active(window, cx);
-            cx.notify();
-        }
+        let side = self.focused;
+        self.activate_in(side, ix, window, cx);
     }
 
-    pub(super) fn activate_pane(
+    /// Shows tab `ix` of pane `side` and gives that pane the keyboard.
+    pub(crate) fn activate_in(
         &mut self,
-        tab_ix: usize,
-        pane_ix: usize,
+        side: usize,
+        ix: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(tab) = self.tabs.get_mut(tab_ix) else {
-            return;
-        };
-        if pane_ix < tab.panes.len() {
-            tab.active_pane = pane_ix;
-            self.active = tab_ix;
+        if ix < self.panes[side].tabs.len() {
+            if (side, ix) != (self.focused, self.active_ix()) {
+                self.opener_run = None;
+            }
+            self.panes[side].active = ix;
+            self.focused = side;
             self.focus_active(window, cx);
             cx.notify();
         }
     }
 
-    /// Focuses what the active tab shows: its page (Home, Settings, the Recycle Bin) when one
-    /// covers the list, otherwise the list. A hidden list can't take keys, so with the list focused
-    /// under a page, shortcuts such as Ctrl+W did nothing.
+    /// Gives the other pane the keyboard, keeping its shown tab.
+    pub(crate) fn activate_side(
+        &mut self,
+        side: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if side != self.focused && side < self.panes.len() {
+            self.focused = side;
+            self.focus_active(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// Focuses what the focused pane's active tab shows: its page (Home, Settings, the Recycle
+    /// Bin) when one covers the list, otherwise the list. A hidden list can't take keys, so with
+    /// the list focused under a page, shortcuts such as Ctrl+W did nothing.
     /// The active tab's content changed (Back or Forward between a folder and Home, a folder
     /// opened from the Recycle Bin) with the keyboard on what was there: the keyboard goes to
     /// what is shown now, or it would be left on something no longer drawn (#795).
@@ -313,87 +350,120 @@ impl Workspace {
         window.focus(&focus, cx);
     }
 
-    /// A tab closed with the mouse (its close button, a middle click). On the horizontal strip
-    /// the tabs left keep their widths until the pointer leaves the strip (#488), so the next
-    /// tab's close button comes under the pointer.
+    /// A tab closed with the mouse (its close button, a middle click) in the focused pane. On the
+    /// horizontal strip the tabs left keep their widths until the pointer leaves the strip
+    /// (#488), so the next tab's close button comes under the pointer.
     pub(crate) fn close_tab_with_mouse(
         &mut self,
         ix: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if Self::horizontal_tabs(cx) && self.tabs.len() > 1 {
-            self.hold_tab_widths(ix);
-        }
-        self.close_tab(ix, window, cx);
+        let side = self.focused;
+        self.close_tab_with_mouse_in(side, ix, window, cx);
     }
 
-    /// Closes a tab (both panes in dual pane). Closing the last tab closes the window.
+    /// [`Self::close_tab_with_mouse`] in pane `side`.
+    pub(crate) fn close_tab_with_mouse_in(
+        &mut self,
+        side: usize,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if Self::horizontal_tabs(cx) && self.panes[side].tabs.len() > 1 && side == self.focused {
+            self.hold_tab_widths(ix);
+        }
+        self.close_tab_in(side, ix, window, cx);
+    }
+
+    /// Closes tab `ix` of the focused pane.
     pub(crate) fn close_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if ix >= self.tabs.len() {
+        let side = self.focused;
+        self.close_tab_in(side, ix, window, cx);
+    }
+
+    /// Closes tab `ix` of pane `side`. A pane never goes empty: closing its last tab puts a
+    /// home-folder tab in its place. The window closes only when the last tab of *both* panes
+    /// is closed (then the `LastTabAction` setting applies, as it did for the last tab).
+    pub(crate) fn close_tab_in(
+        &mut self,
+        side: usize,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if ix >= self.panes[side].tabs.len() {
             return;
         }
-        if self.tabs.len() == 1 {
-            // By default the last tab closes the window, like File Explorer and browsers (#98).
-            // The session keeps it, Home included, for the next start. The setting can keep the
-            // window and show Home instead (#253, #255).
-            if SettingsStore::global(cx).read(cx).settings.last_tab
-                == crate::settings::LastTabAction::Home
-            {
-                // Already on Home: there is nothing left to close.
-                if !self.home_open() {
-                    self.remember_closed(ix, cx);
-                    self.open_home_fresh(false, true, window, cx);
+        if self.panes[side].tabs.len() == 1 {
+            // Only a close in the focused pane can be the window's last tab: closing the other
+            // pane's only tab (its close button, the split toggle) just puts a home tab there.
+            if self.panes[1 - side].tabs.len() == 1 && side == self.focused {
+                if SettingsStore::global(cx).read(cx).settings.last_tab
+                    == crate::settings::LastTabAction::Home
+                {
+                    if !(side == self.focused && self.home_open()) {
+                        self.activate_in(side, ix, window, cx);
+                        self.remember_closed(side, ix, cx);
+                        self.open_home_fresh(false, true, window, cx);
+                    }
+                    return;
                 }
+                window.remove_window();
                 return;
             }
-            window.remove_window();
+            self.remember_closed(side, ix, cx);
+            self.panes[side].tabs.remove(ix);
+            self.panes[side].active = 0;
+            // In the focused pane the home tab takes the keyboard; in the other pane it just
+            // appears there (inserting in the background would leave `active` past it).
+            let was_focused = side == self.focused;
+            self.insert_tab(side, home(), 0, was_focused, window, cx);
+            if !was_focused {
+                self.panes[side].active = 0;
+            }
             return;
         }
-        self.remember_closed(ix, cx);
-        // Dropping the tab stops its directory service, watchers and searches.
-        self.tabs.remove(ix);
-        if self.active > ix || self.active >= self.tabs.len() {
-            self.active = self.active.saturating_sub(1);
+        self.remember_closed(side, ix, cx);
+        self.panes[side].tabs.remove(ix);
+        let group = &mut self.panes[side];
+        if ix < group.active || group.active >= group.tabs.len() {
+            group.active = group.active.saturating_sub(1);
         }
-        self.focus_active(window, cx);
+        if side == self.focused {
+            self.focus_active(window, cx);
+        }
         cx.notify();
     }
 
     /// Records a tab about to close, for Ctrl+Shift+T.
-    pub(super) fn remember_closed(&mut self, ix: usize, cx: &App) {
-        let Some(tab) = self.tabs.get(ix) else {
+    pub(super) fn remember_closed(&mut self, side: usize, ix: usize, cx: &App) {
+        let Some(tab) = self.panes[side].tabs.get(ix) else {
             return;
         };
-        let paths: Vec<PathBuf> = tab
-            .panes
-            .iter()
-            .filter_map(|p| p.view.read(cx).display_path().map(Path::to_path_buf))
-            .collect();
-        if paths.is_empty() {
+        let Some(path) = tab.view.read(cx).display_path().map(Path::to_path_buf) else {
             return;
-        }
-        let page = match self.tab_page(ix) {
+        };
+        let page = match self.tab_page(side, ix) {
             Some(crate::settings::SessionPage::Settings) => Some(ClosedPage::Settings),
             Some(crate::settings::SessionPage::Recycle) => Some(ClosedPage::Recycle),
-            None => self.tab_has_home(ix).then_some(ClosedPage::Home),
+            None => self.tab_has_home(side, ix).then_some(ClosedPage::Home),
         };
         if self.closed.len() >= CLOSED_TABS_MAX {
             self.closed.remove(0);
         }
         self.closed.push(ClosedTab {
             page,
-            active_pane: tab.active_pane.min(paths.len() - 1),
-            ratio: tab.ratio,
+            side,
             pinned: tab.pinned,
             name: tab.name.clone().filter(|_| tab.pinned),
-            synced: tab.synced,
-            paths,
+            path,
             at: ix,
         });
     }
 
-    /// Reopens the most recently closed tab at its old index, with both panes if it was split.
+    /// Reopens the most recently closed tab in its old pane at its old index.
     pub(super) fn reopen_closed_tab(
         &mut self,
         _: &ReopenClosedTab,
@@ -403,8 +473,6 @@ impl Workspace {
         let Some(closed) = self.closed.pop() else {
             return;
         };
-        // Settings and the Recycle Bin exist once: when one is open in another tab, that tab
-        // comes forward instead of a second copy.
         let existing = match closed.page {
             Some(ClosedPage::Settings) => self.pages.settings.as_ref().map(|p| p.owner.clone()),
             Some(ClosedPage::Recycle) => self.pages.recycle.as_ref().map(|p| p.owner.clone()),
@@ -413,28 +481,17 @@ impl Workspace {
         if self.go_to_page(existing.as_ref(), window, cx) {
             return;
         }
-        let mut paths = closed.paths.into_iter();
-        let Some(first) = paths.next() else {
-            return;
-        };
-        let mut at = self.insert_tab(first, closed.at, true, window, cx);
+        let side = closed.side.min(1);
+        let mut at = self.insert_tab(side, closed.path, closed.at, true, window, cx);
         if closed.pinned {
-            // Back among the pinned tabs, where it was.
-            self.tabs[at].pinned = true;
-            self.tabs[at].name = closed.name;
-            at = self.move_tab(at, closed.at, cx);
-            self.active = at;
-        }
-        if let Some(second) = paths.next() {
-            self.split(at, second, window, cx);
-            if let Some(tab) = self.tabs.get_mut(at) {
-                tab.ratio = closed.ratio;
-                tab.synced = closed.synced;
+            if let Some(tab) = self.panes[side].tabs.get_mut(at) {
+                tab.pinned = true;
+                tab.name = closed.name;
             }
-            self.activate_pane(at, closed.active_pane, window, cx);
+            at = self.move_tab_in(side, at, closed.at, cx);
         }
-        // A page tab comes back as that page (#660), in its place.
-        self.active = at;
+        self.focused = side;
+        self.panes[side].active = at;
         match closed.page {
             Some(ClosedPage::Home) => self.open_home_fresh(false, false, window, cx),
             Some(ClosedPage::Settings) => self.show_settings(window, cx),
@@ -451,88 +508,137 @@ impl Workspace {
         }
     }
 
-    /// Tab context menu "Duplicate": opens a tab on the same folder next to it.
+    /// Tab context menu "Duplicate": opens a tab on the same folder next to it in the focused pane.
     pub(crate) fn duplicate_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self
+        let side = self.focused;
+        self.duplicate_tab_in(side, ix, window, cx);
+    }
+
+    /// [`Self::duplicate_tab`] in pane `side`.
+    pub(crate) fn duplicate_tab_in(
+        &mut self,
+        side: usize,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.panes[side]
             .tabs
             .get(ix)
-            .and_then(|t| t.view().read(cx).display_path().map(Path::to_path_buf))
+            .and_then(|t| t.view.read(cx).display_path().map(Path::to_path_buf))
         else {
             return;
         };
-        self.open_tab(path, ix + 1, true, window, cx);
+        self.open_tab_in(side, path, ix + 1, true, window, cx);
     }
 
-    /// Tab context menu "Close other tabs": keeps only `keep`. Closed tabs can be restored with Ctrl+Shift+T.
+    /// Tab context menu "Close other tabs": keeps only `keep` (and the pinned tabs) in its pane.
+    /// Closed tabs can be restored with Ctrl+Shift+T.
     pub(crate) fn close_other_tabs(
         &mut self,
         keep: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(id) = self.tabs.get(keep).map(|t| t.id) else {
-            return;
-        };
-        self.close_unpinned_except(Some(id), window, cx);
+        let side = self.focused;
+        self.close_other_tabs_in(side, keep, window, cx);
     }
 
-    /// Tab context menu "Close all tabs": closes every tab that isn't pinned. With nothing
-    /// pinned, one tab on the home folder stays so the window doesn't close.
+    /// [`Self::close_other_tabs`] in pane `side`.
+    pub(crate) fn close_other_tabs_in(
+        &mut self,
+        side: usize,
+        keep: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.panes[side].tabs.get(keep).map(|t| t.id) else {
+            return;
+        };
+        self.close_unpinned_except_in(side, Some(id), window, cx);
+    }
+
+    /// Tab context menu "Close all tabs" for the focused pane: closes every tab in the pane
+    /// that isn't pinned. With nothing pinned, one tab on the home folder stays in the pane.
     pub(crate) fn close_all_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pinned_count() == 0 {
-            let at = self.tabs.len();
-            let at = self.insert_tab(home(), at, false, window, cx);
-            let id = self.tabs[at].id;
-            self.close_unpinned_except(Some(id), window, cx);
+        let side = self.focused;
+        self.close_all_tabs_in(side, window, cx);
+    }
+
+    /// [`Self::close_all_tabs`] in pane `side`.
+    pub(crate) fn close_all_tabs_in(
+        &mut self,
+        side: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.panes[side].pinned_count() == 0 {
+            let at = self.panes[side].tabs.len();
+            let at = self.insert_tab(side, home(), at, false, window, cx);
+            let id = self.panes[side].tabs[at].id;
+            self.close_unpinned_except_in(side, Some(id), window, cx);
         } else {
-            self.close_unpinned_except(None, window, cx);
+            self.close_unpinned_except_in(side, None, window, cx);
         }
     }
 
     /// Tab context menu "Close tabs to the right" ("below" in the vertical list, #457): closes
-    /// the tabs after `from` that aren't pinned. Closed tabs can be restored with Ctrl+Shift+T.
+    /// the tabs after `from` in its pane that aren't pinned. Closed tabs can be restored with
+    /// Ctrl+Shift+T.
     pub(crate) fn close_tabs_after(
         &mut self,
         from: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(keep) = self.tabs.get(from).map(|t| t.id) else {
+        let side = self.focused;
+        self.close_tabs_after_in(side, from, window, cx);
+    }
+
+    /// [`Self::close_tabs_after`] in pane `side`.
+    pub(crate) fn close_tabs_after_in(
+        &mut self,
+        side: usize,
+        from: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(keep) = self.panes[side].tabs.get(from).map(|t| t.id) else {
             return;
         };
-        let doomed: Vec<u64> = self
+        let doomed: Vec<u64> = self.panes[side]
             .tabs
             .iter()
             .skip(from + 1)
             .filter(|t| !t.pinned)
             .map(|t| t.id)
             .collect();
-        self.close_tabs_by_id(&doomed, Some(keep), window, cx);
+        self.close_tabs_by_id_in(side, &doomed, Some(keep), window, cx);
     }
 
-    /// The tabs "Close duplicate tabs" closes (#440): those showing a folder another tab before
-    /// them shows. Of the tabs on one folder the first stays; but a pinned one, and the active
-    /// tab, always stay (and then the ones that are not either go). The same folder spelled
-    /// differently (`C:\Work`, `c:\work\`) counts as one. A split tab, and a tab with a page
-    /// over its folder, neither count nor close.
-    pub(crate) fn duplicate_tabs(&self, cx: &App) -> Vec<u64> {
-        let keys: Vec<Option<String>> = self
+    /// The tabs "Close duplicate tabs" closes in pane `side` (#440): those showing a folder
+    /// another tab before them in the pane shows. Of the tabs on one folder the first stays;
+    /// but a pinned one, and the pane's active tab, always stay (and then the ones that are not
+    /// either go). The same folder spelled differently (`C:\Work`, `c:\work\`) counts as one.
+    /// A tab with a page over its folder neither counts nor closes.
+    pub(crate) fn duplicate_tabs_in(&self, side: usize, cx: &App) -> Vec<u64> {
+        let group = &self.panes[side];
+        let keys: Vec<Option<String>> = group
             .tabs
             .iter()
             .enumerate()
             .map(|(ix, tab)| {
-                if tab.is_split()
-                    || self.page_title(tab.view().entity_id()).is_some()
-                    || self.tab_has_home(ix)
+                if self.page_title(tab.view.entity_id()).is_some()
+                    || self.tab_has_home(side, ix)
                 {
                     return None;
                 }
-                tab.view().read(cx).display_path().map(arke_core::path::key)
+                tab.view.read(cx).display_path().map(arke_core::path::key)
             })
             .collect();
-        let stays = |ix: usize, tab: &Tab| tab.pinned || ix == self.active;
+        let stays = |ix: usize, tab: &super::Tab| tab.pinned || ix == group.active;
         let mut held: std::collections::HashSet<&str> = std::collections::HashSet::new();
-        for (ix, tab) in self.tabs.iter().enumerate() {
+        for (ix, tab) in group.tabs.iter().enumerate() {
             if let Some(key) = &keys[ix]
                 && stays(ix, tab)
             {
@@ -540,7 +646,7 @@ impl Workspace {
             }
         }
         let mut doomed = Vec::new();
-        for (ix, tab) in self.tabs.iter().enumerate() {
+        for (ix, tab) in group.tabs.iter().enumerate() {
             let Some(key) = &keys[ix] else {
                 continue;
             };
@@ -554,88 +660,111 @@ impl Workspace {
         doomed
     }
 
-    /// Tab context menu "Close duplicate tabs" (#440).
-    pub(crate) fn close_duplicate_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let doomed = self.duplicate_tabs(cx);
-        self.close_tabs_by_id(&doomed, None, window, cx);
+    /// [`Self::duplicate_tabs_in`] for the focused pane.
+    pub(crate) fn duplicate_tabs(&self, cx: &App) -> Vec<u64> {
+        self.duplicate_tabs_in(self.focused, cx)
     }
 
-    /// Closes every unpinned tab except the one with id `keep`. They can be restored with
-    /// Ctrl+Shift+T. The active tab stays active if it's still open, else the kept one is.
-    fn close_unpinned_except(
+    /// Tab context menu "Close duplicate tabs" (#440) in the focused pane.
+    pub(crate) fn close_duplicate_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let side = self.focused;
+        self.close_duplicate_tabs_in(side, window, cx);
+    }
+
+    /// [`Self::close_duplicate_tabs`] in pane `side`.
+    pub(crate) fn close_duplicate_tabs_in(
         &mut self,
+        side: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let doomed = self.duplicate_tabs_in(side, cx);
+        self.close_tabs_by_id_in(side, &doomed, None, window, cx);
+    }
+
+    /// Closes every unpinned tab of pane `side` except the one with id `keep`. They can be
+    /// restored with Ctrl+Shift+T. The pane's active tab stays active if it's still open, else
+    /// the kept one is.
+    fn close_unpinned_except_in(
+        &mut self,
+        side: usize,
         keep: Option<u64>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let doomed: Vec<u64> = self
+        let doomed: Vec<u64> = self.panes[side]
             .tabs
             .iter()
             .filter(|t| Some(t.id) != keep)
             .map(|t| t.id)
             .collect();
-        self.close_tabs_by_id(&doomed, keep, window, cx);
+        self.close_tabs_by_id_in(side, &doomed, keep, window, cx);
     }
 
-    /// Closes the unpinned tabs among `doomed` (ids). The active tab stays active if it's still
-    /// open, else the tab `fallback` is (or the first). Closed tabs can be restored with
-    /// Ctrl+Shift+T.
-    fn close_tabs_by_id(
+    /// Closes the unpinned tabs among `doomed` (ids) in pane `side`. The pane's active tab
+    /// stays active if it's still open, else the tab `fallback` is (or the first). Closed tabs
+    /// can be restored with Ctrl+Shift+T.
+    fn close_tabs_by_id_in(
         &mut self,
+        side: usize,
         doomed: &[u64],
         fallback: Option<u64>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self
+        if !self.panes[side]
             .tabs
             .iter()
             .any(|t| !t.pinned && doomed.contains(&t.id))
         {
             return;
         }
-        let active_id = self.tabs[self.active].id;
-        // Close from the back so indices stay valid; the first closed is restored last.
-        for ix in (0..self.tabs.len()).rev() {
-            let tab = &self.tabs[ix];
+        let active_id = self.panes[side].active_tab().id;
+        for ix in (0..self.panes[side].tabs.len()).rev() {
+            let tab = &self.panes[side].tabs[ix];
             if !tab.pinned && doomed.contains(&tab.id) {
-                self.remember_closed(ix, cx);
-                self.tabs.remove(ix);
+                self.remember_closed(side, ix, cx);
+                self.panes[side].tabs.remove(ix);
             }
         }
-        self.active = self
+        self.panes[side].active = self.panes[side]
             .tabs
             .iter()
             .position(|t| t.id == active_id)
-            .or_else(|| self.tabs.iter().position(|t| Some(t.id) == fallback))
+            .or_else(|| self.panes[side].tabs.iter().position(|t| Some(t.id) == fallback))
             .unwrap_or(0);
-        self.focus_active(window, cx);
+        if side == self.focused {
+            self.focus_active(window, cx);
+        }
         cx.notify();
     }
 
-    /// How many tabs are pinned (they are the first ones).
+    /// How many tabs of the focused pane are pinned (they are the first ones).
     pub(super) fn pinned_count(&self) -> usize {
-        self.tabs.iter().take_while(|t| t.pinned).count()
+        self.panes[self.focused].pinned_count()
     }
 
-    /// Pins or unpins a tab. Pinning moves it to the end of the pinned tabs, unpinning to just
-    /// after them.
+    /// Pins or unpins tab `ix` of the focused pane. Pinning moves it to the end of the pinned
+    /// tabs, unpinning to just after them.
     pub(crate) fn toggle_pin(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get_mut(ix) else {
+        let side = self.focused;
+        self.toggle_pin_in(side, ix, cx);
+    }
+
+    /// [`Self::toggle_pin`] in pane `side`.
+    pub(crate) fn toggle_pin_in(&mut self, side: usize, ix: usize, cx: &mut Context<Self>) {
+        let Some(tab) = self.panes[side].tabs.get_mut(ix) else {
             return;
         };
         tab.pinned = !tab.pinned;
-        tab.hold_all();
-        // The name goes with the pin.
         tab.name = None;
-        // The flag is already flipped: the count now includes (or leaves out) this tab.
-        let pinned = self.tabs.iter().filter(|t| t.pinned).count();
-        let to = if self.tabs[ix].pinned {
+        let pinned = self.panes[side].tabs.iter().filter(|t| t.pinned).count();
+        let to = if self.panes[side].tabs[ix].pinned {
             pinned - 1
         } else {
             pinned
         };
-        self.move_tab(ix, to, cx);
+        self.move_tab_in(side, ix, to, cx);
         self.sync_locks(cx);
         cx.notify();
     }
@@ -643,11 +772,11 @@ impl Workspace {
     /// Pinned tabs keep their folder: their panes send moves elsewhere to a new tab. Run on
     /// pinning and before every paint (sessions, workspaces and Ctrl+Shift+T bring pins back).
     pub(super) fn sync_locks(&self, cx: &mut Context<Self>) {
-        for tab in &self.tabs {
-            for (ix, pane) in tab.panes.iter().enumerate() {
-                let keeps = tab.keeps(ix);
-                if pane.view.read(cx).locked != keeps {
-                    pane.view.update(cx, |e, cx| {
+        for group in &self.panes {
+            for tab in &group.tabs {
+                let keeps = tab.keeps();
+                if tab.view.read(cx).locked != keeps {
+                    tab.view.update(cx, |e, cx| {
                         e.locked = keeps;
                         cx.notify();
                     });
@@ -656,22 +785,24 @@ impl Workspace {
         }
     }
 
-    /// Restores the rule that pinned tabs come first (after loading a session or a workspace
-    /// that broke it, e.g. a hand-edited file). Keeps the active tab active.
+    /// Restores the rule that pinned tabs come first in each pane (after loading a session or a
+    /// workspace that broke it, e.g. a hand-edited file). Each pane's active tab stays active.
     pub(super) fn keep_pins_first(&mut self) {
-        let active_id = self.tabs.get(self.active).map(|t| t.id);
-        self.tabs.sort_by_key(|t| !t.pinned);
-        self.active = self
-            .tabs
-            .iter()
-            .position(|t| Some(t.id) == active_id)
-            .unwrap_or(0);
+        for group in &mut self.panes {
+            let active_id = group.tabs.get(group.active).map(|t| t.id);
+            group.tabs.sort_by_key(|t| !t.pinned);
+            group.active = group
+                .tabs
+                .iter()
+                .position(|t| Some(t.id) == active_id)
+                .unwrap_or(0);
+        }
     }
 
-    /// Opens a new tab on the current folder without going through Ctrl+T.
+    /// Opens a new tab on the focused pane's current folder without going through Ctrl+T.
     pub(super) fn new_tab(&mut self, _: &NewTab, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.current_dir(cx);
-        let at = self.tabs.len();
+        let at = self.panes[self.focused].tabs.len();
         self.open_tab(path, at, true, window, cx);
     }
 
@@ -698,97 +829,31 @@ impl Workspace {
             .map_or_else(home, Path::to_path_buf)
     }
 
-    /// Ctrl+W: in split view closes only the active side, the other staying on as the tab's
-    /// one pane; otherwise closes the tab.
+    /// Ctrl+W: closes the focused pane's active tab (a pane's last tab is replaced by a home
+    /// tab; see [`Self::close_tab_in`]).
     pub(super) fn close_active(
         &mut self,
         _: &CloseTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.close_side(self.active, window, cx);
-    }
-
-    /// Closes the active side of a split tab (Ctrl+Shift+T brings it back as a tab of its own),
-    /// or the tab itself when it isn't split.
-    pub(crate) fn close_side(
-        &mut self,
-        tab_ix: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(tab) = self.tabs.get(tab_ix) else {
-            return;
-        };
-        if !tab.is_split() {
-            self.close_tab(tab_ix, window, cx);
-            return;
-        }
-        let side = tab.active_pane.min(1);
-        self.close_pane(tab_ix, side, window, cx);
-    }
-
-    /// Closes side `side` of split tab `tab_ix`, remembered for Ctrl+Shift+T, which brings it
-    /// back as a tab of its own. The other side is left as the tab's only pane.
-    pub(super) fn close_pane(
-        &mut self,
-        tab_ix: usize,
-        side: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(tab) = self.tabs.get(tab_ix).filter(|t| t.is_split()) else {
-            return;
-        };
-        let side = side.min(1);
-        if let Some(path) = tab.panes[side]
-            .view
-            .read(cx)
-            .display_path()
-            .map(Path::to_path_buf)
-        {
-            if self.closed.len() >= CLOSED_TABS_MAX {
-                self.closed.remove(0);
-            }
-            // Reopens next to the tab, on the side it was on.
-            self.closed.push(ClosedTab {
-                paths: vec![path],
-                at: tab_ix + side,
-                active_pane: 0,
-                ratio: 0.5,
-                pinned: false,
-                name: None,
-                synced: false,
-                page: None,
-            });
-        }
-        let tab = &mut self.tabs[tab_ix];
-        // Dropping the pane stops its directory service, watchers and searches.
-        let closed = tab.panes.remove(side);
-        tab.active_pane = 0;
-        tab.synced = false;
-        if tab.compare.take().is_some() {
-            for pane in [&tab.panes[0], &closed] {
-                pane.view.update(cx, |e, cx| e.set_compare(None, cx));
-            }
-        }
-        drop(closed);
-        self.active = tab_ix;
-        self.focus_active(window, cx);
-        cx.notify();
+        let (side, ix) = (self.focused, self.active_ix());
+        self.close_tab_in(side, ix, window, cx);
     }
 
     pub(super) fn next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
-        let ix = (self.active + 1) % self.tabs.len();
+        let len = self.panes[self.focused].tabs.len();
+        let ix = (self.active_ix() + 1) % len;
         self.activate(ix, window, cx);
     }
 
     pub(super) fn prev_tab(&mut self, _: &PrevTab, window: &mut Window, cx: &mut Context<Self>) {
-        let ix = (self.active + self.tabs.len() - 1) % self.tabs.len();
+        let len = self.panes[self.focused].tabs.len();
+        let ix = (self.active_ix() + len - 1) % len;
         self.activate(ix, window, cx);
     }
 
-    /// Ctrl+1..8 switches to tab N, Ctrl+9 to the last tab, as in browsers.
+    /// Ctrl+1..8 switches to tab N of the focused pane, Ctrl+9 to its last tab, as in browsers.
     pub(super) fn on_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -804,7 +869,7 @@ impl Workspace {
         };
         let ix = match n {
             1..=8 => n - 1,
-            9 => self.tabs.len() - 1,
+            9 => self.panes[self.focused].tabs.len() - 1,
             _ => return,
         };
         self.activate(ix, window, cx);
@@ -817,27 +882,24 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A pinned tab keeps what it shows, a page over it included: another folder opens beside it.
         if self.active_pinned_elsewhere(&path, cx) {
-            self.open_child_tab(self.active, path, true, window, cx);
+            self.open_child_tab((self.focused, self.active_ix()), path, true, window, cx);
             return;
         }
-        // A page over the tab gives way, even when the folder clicked is the one under it (#98);
-        // the tab stays.
         self.drop_shown_page();
         let view = self.active_view().clone();
         view.update(cx, |e, cx| e.navigate(path, NavKind::New, cx));
         self.focus_active(window, cx);
     }
 
-    /// The active tab is pinned and `path` isn't its folder (a pinned tab whose folder failed to
-    /// open can go elsewhere in place, see
+    /// The focused pane's active tab is pinned and `path` isn't its folder (a pinned tab whose
+    /// folder failed to open can go elsewhere in place, see
     /// [`Explorer::keeps_folder`](crate::explorer::Explorer::keeps_folder)).
     pub(super) fn active_pinned_elsewhere(&self, path: &Path, cx: &App) -> bool {
         let view = self.active_view().read(cx);
         let released = view.locked && !view.keeps_folder();
-        let tab = &self.tabs[self.active];
-        tab.keeps(tab.active_pane)
+        let tab = self.panes[self.focused].active_tab();
+        tab.keeps()
             && !released
             && view
                 .display_path()
@@ -845,7 +907,7 @@ impl Workspace {
     }
 
     /// Middle click on a folder in the sidebar: a new tab in the background, in front with Ctrl
-    /// (#591).
+    /// (#591), in the focused pane.
     pub(super) fn open_middle_clicked(
         &mut self,
         path: PathBuf,
@@ -856,7 +918,7 @@ impl Workspace {
         if self.open_favorite_file(&path, cx) {
             return;
         }
-        let at = self.tabs.len();
+        let at = self.panes[self.focused].tabs.len();
         self.open_folder_tab(path, at, modifiers.control, window, cx);
     }
 
@@ -879,8 +941,8 @@ impl Workspace {
         true
     }
 
-    /// A click on a folder in the sidebar: opens it here, or with Ctrl in a new tab, in the
-    /// background or with Shift too in front, as a link in a browser (#291).
+    /// A click on a folder in the sidebar: opens it in the focused pane, or with Ctrl in a new
+    /// tab there, in the background or with Shift too in front, as a link in a browser (#291).
     pub(super) fn open_clicked(
         &mut self,
         path: PathBuf,
@@ -892,39 +954,52 @@ impl Workspace {
             return;
         }
         if modifiers.control {
-            let at = self.tabs.len();
+            let at = self.panes[self.focused].tabs.len();
             self.open_folder_tab(path, at, modifiers.shift, window, cx);
         } else {
             self.navigate_active(path, window, cx);
         }
     }
 
-    /// Where tab `from` may go when asked to move to `to`: pinned tabs stay among the pinned
-    /// ones and the others below them.
-    pub(super) fn clamp_move(&self, from: usize, to: usize) -> usize {
-        let pinned = self.tabs.iter().filter(|t| t.pinned).count();
-        let to = to.min(self.tabs.len().saturating_sub(1));
-        if self.tabs.get(from).is_some_and(|t| t.pinned) {
+    /// Where tab `from` of pane `side` may go when asked to move to `to`: pinned tabs stay
+    /// among the pinned ones and the others below them.
+    pub(super) fn clamp_move(&self, side: usize, from: usize, to: usize) -> usize {
+        let group = &self.panes[side];
+        let pinned = group.tabs.iter().filter(|t| t.pinned).count();
+        let to = to.min(group.tabs.len().saturating_sub(1));
+        if group.tabs.get(from).is_some_and(|t| t.pinned) {
             to.min(pinned.saturating_sub(1))
         } else {
             to.max(pinned)
         }
     }
 
-    /// Moves tab `from` to position `to` (after it when dragging down, before it when dragging up),
-    /// kept on its side of the pinned tabs. Returns where it went. The active tab stays the same
-    /// tab regardless of reordering.
+    /// [`Self::move_tab_in`] in the focused pane.
     pub(super) fn move_tab(&mut self, from: usize, to: usize, cx: &mut Context<Self>) -> usize {
-        if from >= self.tabs.len() {
+        let side = self.focused;
+        self.move_tab_in(side, from, to, cx)
+    }
+
+    /// Moves tab `from` of pane `side` to position `to` (after it when dragging down, before it
+    /// when dragging up), kept on its side of the pinned tabs. Returns where it went. The pane's
+    /// active tab stays the same tab regardless of reordering.
+    pub(super) fn move_tab_in(
+        &mut self,
+        side: usize,
+        from: usize,
+        to: usize,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        if from >= self.panes[side].tabs.len() {
             return from;
         }
-        let to = self.clamp_move(from, to);
+        let to = self.clamp_move(side, from, to);
         if from == to {
             return from;
         }
-        let tab = self.tabs.remove(from);
-        self.tabs.insert(to, tab);
-        self.active = index_after_move(self.active, from, to);
+        let tab = self.panes[side].tabs.remove(from);
+        self.panes[side].tabs.insert(to, tab);
+        self.panes[side].active = index_after_move(self.panes[side].active, from, to);
         cx.notify();
         to
     }
@@ -934,7 +1009,6 @@ impl Workspace {
 mod tab_order_tests {
     use super::index_after_move;
 
-    // Check against an actual move: every item's computed index must match.
     #[test]
     fn indices_follow_the_moved_tab() {
         for len in 1..6 {

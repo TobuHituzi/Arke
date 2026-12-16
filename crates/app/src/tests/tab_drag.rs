@@ -97,71 +97,46 @@ fn release_at(cx: &mut VisualTestContext, at: Point<gpui::Pixels>, modifiers: Mo
     cx.run_until_parked();
 }
 
-/// A tab dragged out of the window and released becomes a window of its own there, with its
-/// history; the session then has both windows. Single window mode (on) doesn't turn it back into a
-/// tab. The only tab of a window has nothing to tear off.
+/// Tear-off is disabled: a tab dragged out of the window and released there cancels the drag
+/// (the tabs go back to how they were when it started), and no window or ghost appears.
 #[gpui::test]
-fn dragging_a_tab_out_of_the_window_opens_it_in_a_new_window(cx: &mut TestAppContext) {
+fn a_tab_released_outside_the_window_cancels_the_drag(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
-    for dir in [r"C:\a", r"C:\b", r"C:\c"] {
+    for dir in [r"C:\a", r"C:\b"] {
         fs.insert_many(dir, 1);
     }
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "a", loaded(r"C:\a"));
-    with_settings(cx, |s| assert!(s.single_window, "on by default"));
-
-    // The only tab: dropped outside, nothing happens.
-    start_tab_drag(cx, "tab-0");
-    release_at(cx, point(px(-40.), px(300.)), Modifiers::none());
-    assert_eq!(workspaces(cx).len(), 1);
-    assert_eq!(tabs_in(workspaces(cx)[0], cx), [Some(p(r"C:\a"))]);
-
-    // A second tab that went from b to c, so Back leads to b.
     open_tabs(&ws, cx, &[r"C:\b"]);
-    let second = ws.update(cx, |ws, _| ws.active_view().clone());
-    second.update(cx, |e, cx| e.navigate(p(r"C:\c"), NavKind::New, cx));
-    wait_until(cx, &second, "c", loaded(r"C:\c"));
     cx.run_until_parked();
 
+    // Reorder live (b over a), then let go past the window's edge.
     start_tab_drag(cx, "tab-1");
-    release_at(cx, point(px(-40.), px(300.)), Modifiers::none());
-    let windows = workspaces(cx);
-    assert_eq!(windows.len(), 2, "a window of its own");
-    let source = windows[0];
-    let torn = windows[1];
-    assert_eq!(
-        tabs_in(source, cx),
-        [Some(p(r"C:\a"))],
-        "it left the first window"
+    let a = cx.debug_bounds("tab-0").expect("tab a");
+    move_to(
+        cx,
+        gpui::point(a.left() + gpui::px(4.), a.center().y),
     );
-    assert_eq!(tabs_in(torn, cx), [Some(p(r"C:\c"))]);
-    let back = cx.update(|_, cx| {
-        let ws = torn.read(cx).unwrap();
-        ws.active_view()
-            .read(cx)
-            .history
-            .back_target()
-            .and_then(arke_core::Location::as_folder)
-            .map(Path::to_path_buf)
-    });
-    assert_eq!(back, Some(p(r"C:\b")), "the history came along");
-
-    // Both windows are in the session, each with its own tabs.
     cx.run_until_parked();
-    let saved = cx.update(|_, cx| {
-        SettingsStore::global(cx)
-            .read(cx)
-            .settings
-            .session_windows
-            .clone()
-    });
-    let mut firsts: Vec<Vec<PathBuf>> = saved
-        .iter()
-        .map(|w| w.session.tabs.iter().map(|t| t.panes[0].clone()).collect())
-        .collect();
-    firsts.sort();
-    assert_eq!(firsts, [vec![p(r"C:\a")], vec![p(r"C:\c")]]);
+    assert_eq!(
+        tabs_in(workspaces(cx)[0], cx),
+        [Some(p(r"C:\b")), Some(p(r"C:\a"))],
+        "reordered live during the drag"
+    );
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.tab_ghost_shown_for_test()),
+        None,
+        "no ghost: nothing to tear off"
+    );
+    release_at(cx, point(px(-40.), px(300.)), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(workspaces(cx).len(), 1, "still one window");
+    assert_eq!(
+        tabs_in(workspaces(cx)[0], cx),
+        [Some(p(r"C:\a")), Some(p(r"C:\b"))],
+        "back as they were when the drag started"
+    );
 }
 
 /// A tab drag whose release went to another program ends on the next move with no button down:
@@ -192,119 +167,6 @@ fn a_tab_drag_whose_release_was_lost_tears_off_nothing(cx: &mut TestAppContext) 
     );
 }
 
-/// Past the window's edge the drag image inside it stops; the tab is drawn beside the pointer in a
-/// window of its own instead, saying what letting go does, and goes when the pointer comes back or
-/// the tab is dropped. The only tab has nothing to tear off, so nothing shows for it.
-#[gpui::test]
-fn a_tab_dragged_past_the_edge_is_drawn_beside_the_pointer(cx: &mut TestAppContext) {
-    let fs = FakeFs::new();
-    for dir in [r"C:\a", r"C:\b"] {
-        fs.insert_many(dir, 1);
-    }
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
-    let first = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &first, "a", loaded(r"C:\a"));
-    let shown = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.tab_ghost_shown_for_test());
-    let popups =
-        |cx: &mut VisualTestContext| cx.update(|_, cx| crate::popup::open_popups(cx).len());
-
-    start_tab_drag(cx, "tab-0");
-    move_to(cx, point(px(-40.), px(300.)));
-    assert_eq!(shown(cx), None, "the only tab stays where it is");
-    release_at(cx, point(px(-40.), px(300.)), Modifiers::none());
-
-    open_tabs(&ws, cx, &[r"C:\b"]);
-    start_tab_drag(cx, "tab-1");
-    assert_eq!(shown(cx), None, "inside the window GPUI draws the drag");
-    move_to(cx, point(px(-40.), px(300.)));
-    assert_eq!(
-        shown(cx).as_deref(),
-        Some(t!("tabs.drop_new_window").as_ref())
-    );
-    assert_eq!(popups(cx), 1, "in a window of its own");
-    move_to(cx, point(px(-60.), px(320.)));
-    assert_eq!(popups(cx), 1, "the same one follows the pointer");
-
-    move_to(cx, point(px(300.), px(300.)));
-    assert_eq!(shown(cx), None, "back over the window");
-    assert_eq!(popups(cx), 0);
-
-    move_to(cx, point(px(-40.), px(300.)));
-    assert!(shown(cx).is_some());
-    release_at(cx, point(px(-40.), px(300.)), Modifiers::none());
-    assert_eq!(shown(cx), None, "gone once dropped");
-    assert_eq!(popups(cx), 0);
-    assert_eq!(
-        workspaces(cx).len(),
-        2,
-        "and the tab has a window of its own"
-    );
-}
-
-/// A tab dropped on another Arke window's tabs moves into it, between the tabs under the cursor;
-/// its first window closes with its last tab.
-#[gpui::test]
-fn dropping_a_tab_on_another_windows_tabs_moves_it_there(cx: &mut TestAppContext) {
-    let fs = FakeFs::new();
-    for dir in [r"C:\a", r"C:\b", r"C:\c"] {
-        fs.insert_many(dir, 1);
-    }
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
-    let first = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &first, "a", loaded(r"C:\a"));
-    with_settings(cx, |_| {});
-    open_tabs(&ws, cx, &[r"C:\b", r"C:\c"]);
-    // Narrow, so there is room for another window beside it.
-    cx.simulate_resize(size(px(800.), px(1000.)));
-    cx.run_until_parked();
-
-    // c goes to a new window to the right.
-    start_tab_drag(cx, "tab-2");
-    release_at(cx, point(px(1100.), px(400.)), Modifiers::none());
-    let windows = workspaces(cx);
-    assert_eq!(windows.len(), 2);
-    let (source, other) = (windows[0], windows[1]);
-    assert_eq!(tabs_in(other, cx), [Some(p(r"C:\c"))]);
-    let origin = other
-        .update(cx, |_, window, _| window.bounds().origin)
-        .unwrap();
-    let mut there = VisualTestContext::from_window(other.into(), &cx.cx);
-    there.update(|window, _| window.refresh());
-    there.run_until_parked();
-    let slot = there
-        .debug_bounds("tab-0")
-        .expect("the other window's tab should be drawn");
-    assert!(origin.x > px(800.), "beside the first window: {origin:?}");
-
-    // b dropped on the left half of c over there: before it. A quarter in, not the middle, where
-    // the side is decided and a fraction of a pixel between the windows' coordinates tips it.
-    start_tab_drag(cx, "tab-1");
-    // The release is in this window's coordinates, read from its place on the screen now.
-    let here = source
-        .update(cx, |_, window, _| window.bounds().origin)
-        .unwrap();
-    let over = origin - here + point(slot.left() + slot.size.width / 4., slot.top() + px(3.));
-    release_at(cx, over, Modifiers::none());
-    assert_eq!(workspaces(cx).len(), 2);
-    assert_eq!(tabs_in(source, cx), [Some(p(r"C:\a"))]);
-    assert_eq!(tabs_in(other, cx), [Some(p(r"C:\b")), Some(p(r"C:\c"))]);
-    assert_eq!(
-        cx.update(|_, cx| other.read(cx).unwrap().active),
-        0,
-        "the moved tab is the active one"
-    );
-
-    // The last tab of the first window, dropped on the other one away from its tabs: at the end,
-    // and the first window closes.
-    start_tab_drag(cx, "tab-0");
-    release_at(cx, origin + point(px(700.), px(500.)), Modifiers::none());
-    let windows = workspaces(cx);
-    assert_eq!(windows.len(), 1, "the emptied window closed");
-    assert_eq!(
-        tabs_in(windows[0], cx),
-        [Some(p(r"C:\b")), Some(p(r"C:\c")), Some(p(r"C:\a"))]
-    );
-}
 
 /// Files dropped on another tab (#32) go into its folder, as on a folder: moved on the same
 /// drive, copied with Ctrl. While they hover, a bar fills under the tab until it comes forward.

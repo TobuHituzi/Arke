@@ -1,0 +1,78 @@
+# Pane-tabs prototype progress
+
+Base: bed81cd (v0.13.1), branch `pane-tabs`. Design canon:
+`/mnt/ssd4tb/muse-projects/arke-pane-tabs-research-20261216.md` §4–§5 and brief
+`/mnt/ssd4tb/muse-projects/arke-ember-brief.md`.
+
+Model: `Workspace { panes: [PaneGroup; 2], focused, ratio, synced, compare }`,
+`PaneGroup { tabs: Vec<Tab>, active }`, new `Tab` = old `Pane` + id/pinned/name.
+Fixed 2 panes, always visible (stage 2). Pages keep full-window takeover.
+Last tab in a pane: closing it replaces it with a home-folder tab in that pane;
+the window only closes when the last tab of *both* panes is closed (existing
+`LastTabAction` then applies). Sidebar vertical tabs, title-bar tabs and
+tear-off are disabled (settings values kept, ignored in rendering, stage 2+).
+
+## Environment note (Linux baseline)
+
+This box has no `cc`. Baseline was verified with zig-cc as `cc`
+(`zig cc`, `--target` rewritten to zig triples), dev libraries extracted from
+`.deb`s under `/tmp/opencode/root` (PKG_CONFIG_PATH), and `ARKE_UNPORTED=1`
+(the app's own build.rs escape hatch for non-Windows). Helpers live in
+`/tmp/opencode/cargo-env.sh` / `/tmp/opencode/check.sh` and are deleted again
+after the work (per global /tmp rule); the extracted root is rebuildable from
+`apt-get download` of the *-dev packages.
+
+## Stage 0 — baseline (done)
+
+- `cargo check -p arke-app` passes on Linux with the above env (28.8s first
+  build, then incremental).
+- No code changes.
+
+## Stage 1 — model inversion + session v2 (in progress)
+
+- New `Tab`/`PaneGroup`, `Workspace.panes[2]` + `focused` + window
+  `ratio`/`synced`/`compare`; `locate` now `(side, ix)`; pinned = per-pane
+  prefix; close-* scoped per pane; Ctrl+W last-tab rule above.
+- Session/workspace v2 (`panes[2]` with per-group `active`, `focused_pane`,
+  `ratio`, `synced`) + migration reading the old form per report §4.3;
+  `snapshot`/`session_matches` rewritten together.
+- Rendering initially: focused pane full-width (allowed by the brief); the
+  other pane's active tab still gets correct `PaneInfo` from `sync_panes`.
+- Tear-off/window tab move disabled (drop outside cancels the drag);
+  title-bar tabs and vertical tabs forced off (`tabs_in_title` = false,
+  `horizontal_tabs` = true) so settings values are ignored in rendering.
+
+### Stage 1 results (done)
+
+- Model inverted throughout `workspace/` (+ `settings.rs`, `saved_workspaces.rs`, `api.rs`
+  shim, `palette.rs` target, `session.rs` untouched): `locate` is `(side, ix)`, pinned is a
+  per-pane prefix, close-others/right/all/duplicates are pane-scoped, sync/compare are
+  window-level, Ctrl+W follows the last-tab rule documented at the top. `render_panes` still
+  draws only the focused pane (stage 2 draws both); `sync_panes` already fills both panes'
+  `PaneInfo` (split=true, peer=other pane, share=ratio/1-ratio, shared preview follows the
+  focused pane).
+- Session v2 written (`panes[2]`, `focused_pane`, `ratio`, `synced`); migration reads the old
+  form per §4.3 (right group's tabs unpinned, empty right group gets a tab on the left group's
+  last folder). `snapshot`/`session_matches` rewritten together and agree (debug_assert in
+  `save_session_if_changed` passes in tests). `workspaces.json` is FILE_VERSION 2, v1 entries
+  migrate on load. Per-tab unknown keys: kept for v2 by (pane, path); dropped when migrating a
+  legacy tab (as the report allows).
+- Tear-off disabled: releasing a tab drag outside the window cancels it (origin restored);
+  `tabghost` never shows. `tabs_in_title` forced false and `horizontal_tabs` forced true
+  (vertical tabs/title-bar tabs ignore their settings values). The file menu's
+  Copy/Move-to-other-pane items gained access keys (`access.copy_to_peer` = Y,
+  `access.move_to_peer` = V in all locales; letters are English-chosen placeholders).
+- Tests: helpers (`tab_views` = focused pane, `pane_views` = both panes' active views,
+  `split_to` = navigate+focus the other pane) updated; `cargo check -p arke-app` and
+  `--tests` pass. Subsets run serially (`--test-threads=1`; upstream uses nextest per-process,
+  and a few tests are process-global-sensitive): settings/saved_workspaces, keyboard_reach
+  (all), tabs (51 pass, 37 ignored on Linux, 1 deferred to stage 2:
+  `split_panes_show_the_type_column_when_there_is_room`), tabs_and_panes, startup, windows,
+  workspaces_more, tab_menu, tab_strip, integration_api, sidebar_keys (ignored on Linux),
+  tab_drag (tear-off tests replaced by a cancel test). Cold-start tests
+  (`tests::startup::*cold_start*`) pass one-per-process; in a single shared process the
+  process-start claim is taken by whichever runs first.
+- Known gaps at stage 1: only the focused pane is drawn; no cross-pane tab drag yet (stage 3);
+  `Strip` state is still single (stage 2); API `tabs` is the focused-pane shim (stage 6 adds
+  `panes`); `sidebar_keys`/`tabs_and_panes` Windows-only tests were updated by reading, not
+  executed here.

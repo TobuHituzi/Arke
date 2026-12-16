@@ -263,7 +263,7 @@ fn ctrl_middle_click_opens_a_folder_tab_in_front(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     let state =
-        |cx: &mut VisualTestContext| ws.update(cx, |ws, cx| (tab_paths(ws, cx).len(), ws.active));
+        |cx: &mut VisualTestContext| ws.update(cx, |ws, cx| (tab_paths(ws, cx).len(), ws.active_ix()));
 
     middle(cx, 0., Modifiers::none());
     assert_eq!(

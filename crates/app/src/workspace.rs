@@ -1,12 +1,13 @@
-//! Window root view: the frame (title row and sidebar) plus the active tab's panes.
+//! Window root view: the frame (title row and sidebar) plus two fixed panes side by side.
 //!
-//! Layout is a frame with one sheet of paper: the sidebar and top bar are drawn on the frame and the
-//! file list is the only paper. The sidebar holds favorite tiles, This PC, then Arc-style vertical tabs.
+//! Layout is a frame with one sheet of paper per pane: the sidebar and top bar are drawn on the
+//! frame and each pane's file list is its paper. Each pane is a group of tabs; a tab is one
+//! folder's independent `Explorer` with its own directory service, history and filter. Both
+//! panes are always shown (stage 1 still draws only the focused pane full-width); background
+//! tabs keep watching.
 //!
-//! A tab has one or two panes (dual pane, like Arc's split tabs). Each pane is an independent `Explorer`
-//! with its own directory service, history and filter. Only the active tab renders; background tabs keep watching.
-//!
-//! Ctrl+T opens the location palette (`palette.rs`): Enter opens a new tab, Shift+Enter opens a split.
+//! Ctrl+T opens the location palette (`palette.rs`): Enter opens a new tab in the focused pane,
+//! Shift+Enter opens in the other pane.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -24,7 +25,7 @@ use crate::chrome::ChromeExt as _;
 use crate::explorer::{Explorer, Services, StartClock, kind_icon};
 use crate::palette::LocationPalette;
 use crate::redraw::Stores;
-use crate::settings::{SettingsStore, TabLayout};
+use crate::settings::SettingsStore;
 use crate::theme::{self, UiFont as _};
 
 mod arrange;
@@ -184,75 +185,73 @@ pub(crate) fn bind_keys(cx: &mut App) {
     }
 }
 
-struct Pane {
+/// One tab: one folder's `Explorer` in one pane. (This was `Pane` before the model inversion,
+/// when a tab held one or two panes.)
+struct Tab {
+    /// Stable identity across reorders and pane moves.
+    id: u64,
     view: Entity<Explorer>,
-    /// Folder this pane last finished opening, to tell what kind of move the next one was
+    /// Folder this tab last finished opening, to tell what kind of move the next one was
     /// (synchronized browsing repeats it in the other pane).
     last: Option<PathBuf>,
     /// The folder "Open folders in Arke" opened here after ending File Explorer's launcher (#285),
-    /// and the mark's place in order ([`requests::next_early_mark`]), until this side moves
+    /// and the mark's place in order ([`requests::next_early_mark`]), until this tab moves
     /// elsewhere or a File Explorer window that came anyway used it ([`Workspace::merge_early`]).
     early: Option<(PathBuf, u64)>,
-    /// The side a pinned tab got by being split: the pin is for the folder the tab had, which the
-    /// other side keeps, so this one goes anywhere (#1366). See [`Tab::keeps`].
-    free: bool,
-    _subscriptions: [Subscription; 2],
-}
-
-struct Tab {
-    /// Stable identity across reorders.
-    id: u64,
-    /// One pane normally, two in dual pane.
-    panes: Vec<Pane>,
-    active_pane: usize,
-    /// Width fraction of the left pane.
-    ratio: f32,
-    /// Pinned tabs sit at the top of the list (always a prefix of `Workspace::tabs`), look
-    /// compact, and middle click, "Close other tabs" and "Close all tabs" leave them open.
+    /// Pinned tabs sit at the top of their pane (always a prefix of the pane's tabs), look
+    /// compact, and middle click and the pane's close-others/close-all leave them open.
     pinned: bool,
     /// A pinned tab's own name, shown instead of its folder's and saved with the pin. Only
     /// meaningful while `pinned`; `None` shows the folder's name.
     name: Option<String>,
-    /// Dual pane: synchronized browsing.
-    synced: bool,
-    /// Dual pane: folder comparison is on (the marks live on each pane).
-    compare: Option<saved::CompareState>,
+    _subscriptions: [Subscription; 2],
 }
 
 impl Tab {
-    fn view(&self) -> &Entity<Explorer> {
-        &self.panes[self.active_pane].view
-    }
-
-    const fn is_split(&self) -> bool {
-        self.panes.len() > 1
-    }
-
-    /// Whether pane `ix` stays on its folder: those of a pinned tab, but for the side it got by
-    /// being split since. With the other side closed, that one is the pinned tab.
-    fn keeps(&self, ix: usize) -> bool {
-        self.pinned && !(self.is_split() && self.panes.get(ix).is_some_and(|pane| pane.free))
-    }
-
-    /// Pinned (or put together) as it is now: every side keeps its folder.
-    fn hold_all(&mut self) {
-        for pane in &mut self.panes {
-            pane.free = false;
-        }
-    }
-
-    /// A tab with one pane.
-    fn new(pane: Pane) -> Self {
+    fn new(view: Entity<Explorer>, subscriptions: [Subscription; 2]) -> Self {
         Self {
             id: tabdrag::next_tab_id(),
-            panes: vec![pane],
-            active_pane: 0,
-            ratio: 0.5,
+            view,
+            last: None,
+            early: None,
             pinned: false,
             name: None,
-            synced: false,
-            compare: None,
+            _subscriptions: subscriptions,
         }
+    }
+
+    /// Whether this tab stays on its folder (a pinned tab's panes send moves elsewhere to a
+    /// new tab).
+    const fn keeps(&self) -> bool {
+        self.pinned
+    }
+}
+
+/// One of the window's two fixed panes: its tabs, at least one at all times once the window
+/// is built, and which one is shown.
+struct PaneGroup {
+    tabs: Vec<Tab>,
+    active: usize,
+}
+
+impl PaneGroup {
+    /// The shown tab. Panics on an empty group, which the window never keeps past setup.
+    fn active_tab(&self) -> &Tab {
+        &self.tabs[self.active.min(self.tabs.len().saturating_sub(1))]
+    }
+
+    fn active_view(&self) -> &Entity<Explorer> {
+        &self.active_tab().view
+    }
+
+    fn active_tab_mut(&mut self) -> &mut Tab {
+        let ix = self.active.min(self.tabs.len().saturating_sub(1));
+        &mut self.tabs[ix]
+    }
+
+    /// How many tabs are pinned (they are the first ones).
+    fn pinned_count(&self) -> usize {
+        self.tabs.iter().take_while(|t| t.pinned).count()
     }
 }
 
@@ -283,9 +282,12 @@ pub(crate) fn pin_flash(path: &Path) -> Option<u32> {
     })
 }
 
-/// A tab being dragged. Over another tab it reorders; over the right half of the content area it splits.
+/// A tab being dragged. Over another tab in its pane it reorders; over the other pane it moves there.
 #[derive(Clone)]
 struct DraggedTab {
+    /// The pane it started in.
+    side: usize,
+    /// Its index in that pane when the drag started.
     ix: usize,
     title: SharedString,
 }
@@ -403,8 +405,17 @@ const MENU_KEYS: &[&str] = &[
 
 pub(crate) struct Workspace {
     services: Services,
-    tabs: Vec<Tab>,
-    pub(crate) active: usize,
+    /// The window's two fixed panes (left, right), always shown together. Each keeps at least
+    /// one tab.
+    panes: [PaneGroup; 2],
+    /// Which pane (0 left, 1 right) the keyboard and new tabs belong to.
+    pub(crate) focused: usize,
+    /// Width fraction of the left pane.
+    ratio: f32,
+    /// Synchronized browsing between the two panes.
+    synced: bool,
+    /// Folder comparison between the panes' active tabs is on.
+    compare: Option<saved::CompareState>,
     /// Recently closed tabs, newest last (Ctrl+Shift+T).
     closed: Vec<tabs::ClosedTab>,
     /// The sidebar's own state: trees, menu, scrolling, keyboard, peek (`sidebar.rs` keeps it).
@@ -505,17 +516,17 @@ pub(crate) struct Workspace {
 impl Workspace {
     /// Rechecks disk space in every tab's sidebar; each tab has its own place list.
     pub(crate) fn refresh_disk_space(&self, cx: &App) {
-        for tab in &self.tabs {
-            for pane in &tab.panes {
-                pane.view.read(cx).refresh_disk_space();
+        for group in &self.panes {
+            for tab in &group.tabs {
+                tab.view.read(cx).refresh_disk_space();
             }
         }
     }
 
     pub(crate) fn reload_all_places(&self, cx: &App) {
-        for tab in &self.tabs {
-            for pane in &tab.panes {
-                pane.view.read(cx).reload_places();
+        for group in &self.panes {
+            for tab in &group.tabs {
+                tab.view.read(cx).reload_places();
             }
         }
     }
@@ -634,10 +645,8 @@ impl Workspace {
             if let Some(global) = crate::global_search::GlobalSearch::global(cx) {
                 global.update(cx, super::global_search::GlobalSearch::recheck_network);
             }
-            if let Some(tab) = this.tabs.get(this.active) {
-                for pane in &tab.panes {
-                    pane.view.read(cx).recheck_network();
-                }
+            for group in &this.panes {
+                group.active_tab().view.read(cx).recheck_network();
             }
         });
         // Repaint when settings change (pins, favorites, tab layout, ...).
@@ -667,8 +676,20 @@ impl Workspace {
         let mut this = Self {
             closed: Vec::new(),
             services,
-            tabs: Vec::new(),
-            active: 0,
+            panes: [
+                PaneGroup {
+                    tabs: Vec::new(),
+                    active: 0,
+                },
+                PaneGroup {
+                    tabs: Vec::new(),
+                    active: 0,
+                },
+            ],
+            focused: 0,
+            ratio: 0.5,
+            synced: false,
+            compare: None,
             sidebar,
             menu: None,
             sub_menu: None,
@@ -714,10 +735,14 @@ impl Workspace {
             look_seen: theme::look(),
             start_clock: StartClock::for_window(started_at),
         };
-        let pane = this.make_pane(start_path, bench, started_at, window, cx);
-        this.tabs.push(Tab::new(pane));
+        let first = this.make_tab(start_path.clone(), bench, started_at, window, cx);
+        this.panes[0].tabs.push(first);
         if let Some(session) = restore {
             this.restore_session(&session, window, cx);
+        } else {
+            // The right pane starts on the same folder: two panes are always there.
+            let right = this.make_tab(start_path, None, started_at, window, cx);
+            this.panes[1].tabs.push(right);
         }
         // Settings may already be read (a resident Arke), or finish reading before the observer
         // above was in place: then no notification comes, and the window would stay on the user
@@ -730,13 +755,35 @@ impl Workspace {
         }
         // The first switch to another tab is a step back to this one.
         this.note_active(cx);
+        // Creating the right pane's Explorer focused its list, which stage 1 does not draw:
+        // the keyboard starts on the focused pane's tab.
+        this.focus_active(window, cx);
         this
     }
 
-    /// Active pane of each tab.
+    /// The active tab's index in the focused pane.
+    pub(crate) fn active_ix(&self) -> usize {
+        self.panes[self.focused].active
+    }
+
+    /// Tests: which pane (0 left, 1 right) is focused.
+    #[cfg(test)]
+    pub(crate) fn focused_pane(&self) -> usize {
+        self.focused
+    }
+
+    /// The focused pane's tabs' views, in order.
     #[cfg(test)]
     pub(crate) fn tab_views(&self) -> impl Iterator<Item = &Entity<Explorer>> {
-        self.tabs.iter().map(Tab::view)
+        self.panes[self.focused].tabs.iter().map(|t| &t.view)
+    }
+
+    /// Every tab's view: left pane's, then right pane's.
+    pub(crate) fn all_views(&self) -> Vec<Entity<Explorer>> {
+        self.panes
+            .iter()
+            .flat_map(|g| g.tabs.iter().map(|t| t.view.clone()))
+            .collect()
     }
 
     /// Tests: the active tab's shared preview at the last render.
@@ -745,52 +792,76 @@ impl Workspace {
         self.shared_preview
     }
 
-    /// All panes of the active tab.
+    /// Both panes' active views, left then right.
     #[cfg(test)]
     pub(crate) fn pane_views(&self) -> Vec<Entity<Explorer>> {
-        self.tabs[self.active]
-            .panes
-            .iter()
-            .map(|p| p.view.clone())
-            .collect()
+        self.panes.iter().map(|g| g.active_view().clone()).collect()
     }
 
+    /// The focused pane (0 left, 1 right).
     #[cfg(test)]
     pub(crate) fn active_pane(&self) -> usize {
-        self.tabs[self.active].active_pane
+        self.focused
     }
 
     pub(crate) fn active_view(&self) -> &Entity<Explorer> {
-        self.tabs[self.active].view()
+        self.panes[self.focused].active_view()
     }
 
-    /// Tab and pane index of this `Explorer`.
+    /// The active tab of pane `side`.
+    pub(crate) fn view_of(&self, side: usize) -> &Entity<Explorer> {
+        self.panes[side].active_view()
+    }
+
+    /// Pane and tab index of this `Explorer`.
     fn locate(&self, view: &Entity<Explorer>) -> Option<(usize, usize)> {
-        self.tabs.iter().enumerate().find_map(|(t, tab)| {
-            tab.panes
+        self.panes.iter().enumerate().find_map(|(side, group)| {
+            group
+                .tabs
                 .iter()
-                .position(|p| p.view == *view)
-                .map(|pane| (t, pane))
+                .position(|t| t.view == *view)
+                .map(|ix| (side, ix))
         })
     }
 
-    fn make_pane(
+    /// Pane and tab index of the tab with this entity id.
+    pub(crate) fn locate_id(&self, id: gpui::EntityId) -> Option<(usize, usize)> {
+        self.panes.iter().enumerate().find_map(|(side, group)| {
+            group
+                .tabs
+                .iter()
+                .position(|t| t.view.entity_id() == id)
+                .map(|ix| (side, ix))
+        })
+    }
+
+    /// Pane and tab index of the tab with this stable id.
+    pub(crate) fn find_tab(&self, id: u64) -> Option<(usize, usize)> {
+        self.panes.iter().enumerate().find_map(|(side, group)| {
+            group
+                .tabs
+                .iter()
+                .position(|t| t.id == id)
+                .map(|ix| (side, ix))
+        })
+    }
+
+    fn make_tab(
         &mut self,
         path: PathBuf,
         bench: Option<Bench>,
         started_at: Instant,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Pane {
+    ) -> Tab {
         let services = self.services.clone();
         // The sidebar and Home draw the active tab's places: a new tab starts with the ones
         // already known, not an empty list that shows for the frames until its own load ends
         // (#588).
-        let known = self
+        let known = self.panes[self.focused]
             .tabs
-            .get(self.active)
-            .and_then(|tab| tab.panes.get(tab.active_pane))
-            .map(|pane| Arc::clone(&pane.view.read(cx).places));
+            .get(self.panes[self.focused].active)
+            .map(|tab| Arc::clone(&tab.view.read(cx).places));
         let view = cx.new(|cx| {
             let mut explorer = Explorer::new(services, path, bench, started_at, window, cx);
             if let Some(known) = known {
@@ -801,19 +872,13 @@ impl Workspace {
         let events = cx.subscribe_in(&view, window, Self::on_explorer_event);
         // Tab titles and the sidebar follow the current folder.
         let observe = cx.observe(&view, |_, _, cx| cx.notify());
-        Pane {
-            view,
-            last: None,
-            early: None,
-            free: false,
-            _subscriptions: [events, observe],
-        }
+        Tab::new(view, [events, observe])
     }
 
-    /// Tabs are on top (setting).
-    fn horizontal_tabs(cx: &App) -> bool {
-        cx.try_global::<crate::settings::GlobalSettings>()
-            .is_some_and(|g| g.0.read(cx).settings.tab_layout == TabLayout::Horizontal)
+    /// Tabs are on top: always, in this model. The `TabLayout` setting is kept but ignored —
+    /// each pane has its own strip on top, so the sidebar's vertical tab list is gone.
+    fn horizontal_tabs(_cx: &App) -> bool {
+        true
     }
 }
 

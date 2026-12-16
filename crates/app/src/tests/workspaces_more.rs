@@ -69,9 +69,9 @@ fn saved_names(cx: &mut VisualTestContext) -> Vec<String> {
     })
 }
 
-/// The first folder of each tab of a saved workspace.
+/// The folder of each tab of a saved workspace's left pane.
 fn saved_folders(saved: &SavedWorkspace) -> Vec<PathBuf> {
-    saved.tabs.iter().map(|t| t.panes[0].clone()).collect()
+    saved.pane_groups()[0].iter().map(|t| t.path.clone()).collect()
 }
 
 fn shown(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<PathBuf> {
@@ -103,7 +103,7 @@ fn a_saved_workspace_is_updated_with_the_open_tabs(cx: &mut TestAppContext) {
     assert_eq!(saved_names(cx), ["Work", "Other"], "same name, same place");
     let work = saved(cx, "Work").expect("still saved");
     assert_eq!(saved_folders(&work), [p(r"C:\w"), p(r"C:\x"), p(r"C:\y")]);
-    assert_eq!(work.active, 2, "the tab active now");
+    assert_eq!(work.group_actives()[0], 2, "the tab active now");
     let other = saved(cx, "Other").expect("still saved");
     assert_eq!(
         saved_folders(&other),
@@ -170,12 +170,13 @@ fn a_workspace_brings_back_the_expanded_folders(cx: &mut TestAppContext) {
     cx.run_until_parked();
     save_workspace_as(cx, "Tree");
     let tree = saved(cx, "Tree").expect("saved");
-    assert_eq!(tree.tabs[0].expanded, std::slice::from_ref(&expanded));
+    assert_eq!(tree.panes[0].tabs[0].expanded, expanded);
     assert!(
         ws.update(cx, |ws, cx| ws
             .session_snapshot(cx)
-            .tabs
+            .panes
             .iter()
+            .flat_map(|g| g.tabs.iter())
             .all(|t| t.expanded.is_empty())),
         "the last session keeps none"
     );
@@ -209,33 +210,39 @@ fn a_workspace_brings_back_the_expanded_folders(cx: &mut TestAppContext) {
 /// workspace still opens on its folder (#760).
 #[gpui::test]
 fn expanded_folders_that_cannot_come_back_are_dropped(cx: &mut TestAppContext) {
-    use crate::settings::SessionTab;
+    use crate::settings::{SessionPaneGroup, SessionTabV2};
     let (ws, cx) = window(cx, tree_fs(), r"C:\x");
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.details_tree = true, cx));
     });
     cx.run_until_parked();
-    let tab = SessionTab {
-        panes: vec![p(r"C:\t")],
-        active_pane: 0,
-        ratio: 0.5,
+    let tab = SessionTabV2 {
+        path: p(r"C:\t"),
         pinned: false,
         name: None,
-        synced: false,
         home: false,
         page: None,
-        expanded: vec![vec![
+        expanded: vec![
             "gone".to_owned(),
             sep(&["gone", "deeper"]),
             "beta".to_owned(),
-        ]],
+        ],
         other: serde_json::Map::new(),
     };
     cx.update(|_, cx| {
         WorkspaceStore::global(cx).update(cx, |s, cx| {
             s.update(
                 |w| {
-                    let _ = w.save("Partly", vec![tab], 0);
+                    let _ = w.save(
+                        "Partly",
+                        vec![
+                            SessionPaneGroup { tabs: vec![tab], active: 0, other: serde_json::Map::new() },
+                            SessionPaneGroup::default(),
+                        ],
+                        0,
+                        0.5,
+                        false,
+                    );
                 },
                 cx,
             );
@@ -304,29 +311,20 @@ fn the_tab_menu_saves_and_opens_workspaces(cx: &mut TestAppContext) {
     );
 }
 
-/// The Tabs heading's menu in the sidebar has the same rows, and past eight saved workspaces
-/// the rest are behind "More workspaces…", which opens the panel (#829).
+/// A tab's menu lists the first saved workspaces (and "More workspaces…" for the rest), as the
+/// Tabs heading's menu once did.
 #[gpui::test]
-fn the_tabs_heading_lists_the_first_workspaces(cx: &mut TestAppContext) {
+fn the_tab_menu_lists_the_first_workspaces(cx: &mut TestAppContext) {
     let (_ws, cx) = window(cx, folders(&[r"C:\w"]), r"C:\w");
-    cx.update(|_, cx| {
-        SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(
-                |st| st.tab_layout = crate::settings::TabLayout::Vertical,
-                cx,
-            );
-        });
-    });
-    cx.run_until_parked();
     for ix in 1..=9 {
         cx.dispatch_action(OpenWorkspaces);
         cx.run_until_parked();
         save_workspace_as(cx, &format!("W{ix}"));
     }
-    side_menus::right_click(cx, "tabs-header");
-    let labels = side_menus::labels(cx).expect("the heading's menu opens");
+    let labels = side_menus::tab_menu_labels(cx, 0);
+    let save = t!("workspaces.save_tabs").into_owned();
     let more = t!("workspaces.more").into_owned();
-    assert_eq!(labels[0], t!("workspaces.save_tabs"), "{labels:?}");
+    assert!(labels.contains(&save), "{labels:?}");
     assert!(labels.contains(&"W8".to_owned()), "{labels:?}");
     assert!(!labels.contains(&"W9".to_owned()), "{labels:?}");
     side_menus::pick(cx, &more);

@@ -27,9 +27,11 @@ use crate::theme;
 use crate::workspace::TooltipBelowExt as _;
 
 impl Workspace {
-    /// The tab strip is in the title bar (tabs on top, placed there).
-    pub(super) fn tabs_in_title(cx: &App) -> bool {
-        crate::explorer::tabs_in_title_bar(cx)
+    /// The tab strip is in the title bar: never in this model. Each pane has its own strip on
+    /// its own row; the `TabStripPlace` setting is kept but ignored in rendering, so this
+    /// row's tabs-in-title rendering is unreachable (kept compiling for the settings value).
+    pub(super) fn tabs_in_title(_cx: &App) -> bool {
+        false
     }
 
     /// The tabs are on top in a row of their own, under the title row: the default with tabs on
@@ -162,7 +164,7 @@ impl Workspace {
             other += theme::h_ctl();
         }
         // The tabs and the gaps between them, with a gap of slack for the strip's own first child.
-        let natural = self
+        let natural = self.panes[self.focused]
             .tabs
             .iter()
             .map(|tab| {
@@ -210,7 +212,7 @@ impl Workspace {
                 d.child(Self::workspaces_button(cx.entity().downgrade()))
                     .child(drag_area("title-ws-end", cx).flex_none().w(theme::s_4()).h_full())
             })
-            .child(self.render_tab_strip(true, window, cx))
+            .child(self.render_tab_strip(self.focused, true, window, cx))
             .when(list, |d| d.child(Self::all_tabs_list(fold, cx)))
             .when(fold.new_tab, |d| d.child(Self::title_new_tab(cx)))
             // The empty title bar: the window's drag area, never narrower than its minimum.
@@ -337,11 +339,12 @@ impl Workspace {
         let rows = &self.sidebar.read(cx).props.tabs.rows;
         let mut items: Vec<(gpui::SharedString, SidebarAction)> = rows
             .iter()
-            .enumerate()
-            .map(|(ix, row)| {
-                // Both sides of a split tab, as its drag card names them.
+            .map(|row| {
                 let titles: Vec<&str> = row.titles.iter().map(gpui::SharedString::as_ref).collect();
-                (titles.join(" | ").into(), SidebarAction::SwitchToTab(ix))
+                (
+                    titles.join(" | ").into(),
+                    SidebarAction::SwitchToTab(row.side, row.ix),
+                )
             })
             .collect();
         if !fold.new_tab {
