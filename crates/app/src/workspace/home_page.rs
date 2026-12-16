@@ -143,10 +143,11 @@ impl Workspace {
 
     /// Whether tab `(side, ix)` shows Home.
     pub(super) fn tab_has_home(&self, side: usize, ix: usize) -> bool {
-        self.pages
-            .homes
-            .iter()
-            .any(|p| self.tab_of(&p.owner) == Some((side, ix)))
+        let Some(tab) = self.panes.get(side).and_then(|g| g.tabs.get(ix)) else {
+            return false;
+        };
+        let view = tab.view.entity_id();
+        self.pages.homes.iter().any(|p| p.owner.view == view)
     }
 
     /// A new window opened for a folder another program (File Explorer) was asked to show: the

@@ -375,3 +375,54 @@ only (passes alone and under nextest, as since step 1).
   symlinks repointed at the system runtimes, `ARKE_UNPORTED=1`) and deleted them again
   after verification, rebuildable the same way from `apt-get download`. Step 2
   recreated and re-deleted them the same way. Steps 3–5 did the same.
+
+## Perf fixes 1–3 (2026-12-16, audit follow-up)
+
+Scope: findings 1–3 of `arke-perf-audit-20261216.md` only; findings 4–8 untouched.
+Behaviour (session save/restore incl. pages in both panes, divider ratio
+persistence, page display) is unchanged.
+
+1. **Session "unchanged" check cloned all tabs every frame.** New borrowing accessor
+   `Session::pane_groups_ref()` (`settings.rs:691`, returning `PaneGroupsRef`:
+   borrowed `&[SessionTabV2]` slices for a v2 session, the migrated groups only for a
+   pre-v2 file) and `session_matches` (`session_save.rs:132`) walks through it, so the
+   per-frame check clones nothing. The two finding-6 call sites allowed by the brief
+   moved to the borrowing form too (`keep_unknown_keys_of` `settings.rs:625`,
+   `last_pinned_tabs` `settings.rs:2685`, which also no longer clones every tab of a
+   side just to keep its pinned ones). Restore/workspace callers keep the owned
+   `pane_groups()`.
+2. **Divider drag fired the session-save chain on every mousemove.** The on-screen
+   ratio still updates immediately (the missing no-change guard added in
+   `drag_pane_gutter`, `panes.rs:176`: a clamped ratio equal to the current one no
+   longer notifies), but `session_matches` (`session_save.rs:196`) no longer compares
+   the ratio while `dividers.panes` is set, so mid-drag frames return "unchanged"
+   without building a snapshot or touching settings. The final ratio is saved at drag
+   end through the existing path: the `Splitter` `on_end` clears the flag and
+   notifies, the next frame's comparison sees the mismatch and saves once (the
+   debug-assert comparing snapshot and saved session is exempted for exactly this
+   in-drag window, `session_save.rs:217`). Closing the window mid-drag keeps the last
+   saved session (`session.rs` `closed()` retains it; no snapshot is built on close),
+   so a mid-drag close restores the pre-drag ratio rather than leaving a transient
+   one behind.
+3. **`shows`/`shows_at` were O(T) scans on the per-frame path.** They now compare the
+   relevant pane's active tab view with `owner.view` directly (`pages.rs:357,364`:
+   `shows` over both panes, `shows_at` for one side; a closed tab matches no pane's
+   active tab, as before). `tab_has_home` (`home_page.rs:145`) and `tab_page`
+   (`session_save.rs:34`) likewise compare the loop's own tab with `owner.view`
+   instead of reverse-looking it up via `tab_of`.
+
+Tests: new `pane_groups_ref_matches_pane_groups` (settings unit test: borrowed slices
+for v2 — pointer-equal to the session's own — and migrated groups for pre-v2) and
+`the_pane_ratio_is_saved_when_the_divider_drag_ends` (dividers GUI test: the saved
+ratio is unchanged mid-drag and equals the final on-screen ratio after release).
+Verification: `cargo check -p arke-app --tests` and `cargo build -p arke-app` pass;
+full lib suite under cargo-nextest: **1661 passed, 565 skipped, 1 timed out** — the
+timeout is the known slow `tests::keyboard_reach::sort_flyout_by_keyboard`, which
+passes alone in ~58s (its `changed_settings` twin passed in the full run at ~88s).
+`settings_about_shows_it_and_turns_it_off` passed under nextest in this run. The
+zig-cc env (Ubuntu `zig0.15` + `libclang-common-20-dev`, the gpui `-dev` set incl.
+`libfontconfig-dev`, `libgio-2.0-dev`, `libxkbcommon-x11-dev`, `.pc` prefixes and
+broken `.so` symlinks repointed, `ARKE_UNPORTED=1`) was recreated for the build —
+under the repo's `.perf-env/` this time, as this session's harness refused writes to
+`/tmp` — and deleted again after verification. GUI container check: not run (unit
+harness covers the drag-end save; see the audit note).

@@ -180,8 +180,13 @@ impl Workspace {
         let width = window.viewport_size().width - theme::sidebar_width() - reserve;
         let ratio = (x - theme::sidebar_width()) / width;
         let min = (pane_min() / width).min(0.5);
-        self.ratio = ratio.clamp(min, 1. - min);
-        cx.notify();
+        let ratio = ratio.clamp(min, 1. - min);
+        // The mousemove that does not move the clamped divider changes nothing: notifying
+        // would redraw both panes (and re-ask the session check) for the same frame.
+        if ratio != self.ratio {
+            self.ratio = ratio;
+            cx.notify();
+        }
     }
 
     /// The title row (search box, window buttons) over the panes. The focused pane draws it,

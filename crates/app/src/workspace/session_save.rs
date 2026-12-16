@@ -37,7 +37,11 @@ impl Workspace {
         ix: usize,
     ) -> Option<crate::settings::SessionPage> {
         use crate::settings::SessionPage;
-        let here = |owner: &super::pages::Owner| self.tab_of(owner) == Some((side, ix));
+        let Some(tab) = self.panes.get(side).and_then(|g| g.tabs.get(ix)) else {
+            return None;
+        };
+        let view = tab.view.entity_id();
+        let here = |owner: &super::pages::Owner| owner.view == view;
         if self.pages.settings.as_ref().is_some_and(|p| here(&p.owner)) {
             Some(SessionPage::Settings)
         } else if self.pages.recycle.as_ref().is_some_and(|p| here(&p.owner)) {
@@ -127,7 +131,7 @@ impl Workspace {
     /// the snapshot field by field; a `false` only costs building it.
     pub(super) fn session_matches(&self, saved: &crate::settings::Session, cx: &App) -> bool {
         let shown = self.saved.shown();
-        let saved_groups = saved.pane_groups();
+        let saved_groups = saved.pane_groups_ref();
         let saved_actives = saved.group_actives();
         // How many tabs the snapshot keeps (those with a path) per pane, and which came from
         // the shown workspace.
@@ -140,7 +144,7 @@ impl Workspace {
                 let Some(path) = tab.view.read(cx).display_path() else {
                     continue;
                 };
-                let Some(saved_tab) = saved_groups[side].get(kept) else {
+                let Some(saved_tab) = saved_groups.side(side).get(kept) else {
                     return false;
                 };
                 // Compared exactly, as the derived `PartialEq` of `SessionTabV2` does.
@@ -166,7 +170,7 @@ impl Workspace {
             }) {
                 active = kept.saturating_sub(1);
             }
-            if kept != saved_groups[side].len() || saved_actives[side] != active {
+            if kept != saved_groups.side(side).len() || saved_actives[side] != active {
                 return false;
             }
         }
@@ -184,7 +188,12 @@ impl Workspace {
             (w.name.clone(), indices[0].clone(), indices[1].clone())
         });
         saved.migrated_focused() == self.focused
-            && saved.migrated_ratio() == self.ratio
+            // While the divider is dragged the on-screen ratio moves on every mousemove, but
+            // saving it waits for the drag's end: the `Splitter`'s `on_end` notifies with the
+            // drag over, and this comparison then saves the final ratio in one go. Comparing
+            // here would run the whole save chain (snapshot, settings clone and notify to
+            // every tab) on every mousemove of the drag.
+            && (self.dividers.panes || saved.migrated_ratio() == self.ratio)
             && saved.migrated_synced() == self.synced
             && saved_workspace == workspace
     }
@@ -201,9 +210,11 @@ impl Workspace {
         if let Some(saved) = &self.session.saved
             && self.session_matches(saved, cx)
         {
-            // Tests run with debug assertions: they check the two agree.
+            // Tests run with debug assertions: they check the two agree. While the divider
+            // is dragged they legitimately differ in the ratio alone, whose save is deferred
+            // to the drag's end (see `session_matches`).
             debug_assert!(
-                self.session_snapshot(cx) == *saved,
+                self.dividers.panes || self.session_snapshot(cx) == *saved,
                 "session_matches disagrees with session_snapshot"
             );
             return;

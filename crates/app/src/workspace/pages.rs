@@ -352,15 +352,19 @@ impl Workspace {
 
     /// Whether the page is visible in its own pane column, i.e. the owning tab is that pane's
     /// active tab. The other pane shows (and works on) whatever its tab shows meanwhile.
+    /// Asked on every frame, so it compares the panes' active tabs directly instead of
+    /// looking the owner up among all tabs: a closed tab matches no pane's active tab.
     pub(super) fn shows(&self, owner: &Owner) -> bool {
-        self.tab_of(owner)
-            .is_some_and(|(side, ix)| self.panes[side].active == ix)
+        self.panes
+            .iter()
+            .any(|group| group.active_view().entity_id() == owner.view)
     }
 
     /// Whether the page is visible in pane `side`'s column (see [`Self::shows`]).
     pub(super) fn shows_at(&self, owner: &Owner, side: usize) -> bool {
-        self.tab_of(owner)
-            .is_some_and(|(own, ix)| own == side && self.panes[side].active == ix)
+        self.panes
+            .get(side)
+            .is_some_and(|group| group.active_view().entity_id() == owner.view)
     }
 
     /// Pane and index of the owning tab, or `None` once it is closed.

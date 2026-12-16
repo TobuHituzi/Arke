@@ -660,3 +660,68 @@ fn the_pane_divider_wins_over_the_right_panes_list(cx: &mut TestAppContext) {
     release(cx, at + point(px(100.), px(0.)));
     assert!(!right.update(cx, |v, _| v.marquee_started_for_test()));
 }
+
+/// Dragging the pane divider moves the panes on screen at once, but the session does not save
+/// the ratio on every mousemove: mid-drag the saved session keeps the ratio from before the
+/// drag, and the release saves the final one.
+#[gpui::test]
+fn the_pane_ratio_is_saved_when_the_divider_drag_ends(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\left", 2);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\left");
+    let left = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &left, "load", loaded(r"C:\left"));
+    // The session is only saved once settings are read.
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.mark_loaded(cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_resize(gpui::size(px(1400.), px(800.)));
+    for _ in 0..4 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    let saved_ratio = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .session
+                .migrated_ratio()
+        })
+    };
+    let shown_ratio = |cx: &mut VisualTestContext| {
+        ws.update(cx, |ws, cx| ws.session_snapshot(cx).ratio)
+    };
+    let gutter = cx
+        .debug_bounds("pane-gutter")
+        .expect("the pane divider is drawn");
+    let at = point(gutter.center().x, px(400.));
+    let before_saved = saved_ratio(cx);
+    assert_eq!(before_saved, shown_ratio(cx), "the settled ratio is saved");
+
+    press(cx, at);
+    cx.run_until_parked();
+    drag_to(cx, at + point(px(120.), px(0.)));
+    cx.run_until_parked();
+    let during = shown_ratio(cx);
+    assert_ne!(during, before_saved, "the divider moved on screen");
+    assert_eq!(
+        saved_ratio(cx),
+        before_saved,
+        "mid-drag the session is not saved again"
+    );
+
+    release(cx, at + point(px(120.), px(0.)));
+    for _ in 0..2 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        saved_ratio(cx),
+        during,
+        "the drag's end saved the final ratio"
+    );
+}

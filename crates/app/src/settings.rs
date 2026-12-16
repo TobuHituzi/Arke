@@ -623,12 +623,14 @@ impl SessionWindow {
         let mut taken = vec![false; saved.len()];
         for window in windows {
             let shares_a_tab = |old: &Self| {
-                window.session.pane_groups().into_iter().flatten().any(|tab| {
-                    old.session
-                        .pane_groups()
-                        .into_iter()
-                        .flatten()
-                        .any(|t| t.path == tab.path)
+                let mine = window.session.pane_groups_ref();
+                let theirs = old.session.pane_groups_ref();
+                (0..2).any(|side| {
+                    mine.side(side).iter().any(|tab| {
+                        (0..2).any(|other| {
+                            theirs.side(other).iter().any(|t| t.path == tab.path)
+                        })
+                    })
                 })
             };
             let Some(ix) = (0..saved.len()).find(|&ix| !taken[ix] && shares_a_tab(&saved[ix]))
@@ -640,6 +642,23 @@ impl SessionWindow {
             if let Some(place) = &mut window.place {
                 place.keep_unknown_keys_of(saved[ix].place.as_ref());
             }
+        }
+    }
+}
+
+/// [`Session::pane_groups_ref`]'s result: a v2 session's own tab slices, or a pre-v2
+/// session's migrated groups, which exist only as owned vecs.
+pub(crate) enum PaneGroupsRef<'a> {
+    Borrowed([&'a [SessionTabV2]; 2]),
+    Owned([Vec<SessionTabV2>; 2]),
+}
+
+impl PaneGroupsRef<'_> {
+    /// One pane's tabs.
+    pub(crate) fn side(&self, side: usize) -> &[SessionTabV2] {
+        match self {
+            Self::Borrowed(groups) => groups[side],
+            Self::Owned(groups) => &groups[side],
         }
     }
 }
@@ -663,6 +682,22 @@ impl Session {
             return groups;
         }
         migrated_groups(&self.tabs)
+    }
+
+    /// The two pane groups by reference (see [`Self::pane_groups`]), without cloning a v2
+    /// session's tabs: borrowed slices of its own groups, or the migrated groups (owned) for a
+    /// pre-v2 file, which is only read before it is saved back as v2. For callers that only
+    /// walk the tabs — the session "unchanged" check asks on every frame.
+    pub(crate) fn pane_groups_ref(&self) -> PaneGroupsRef<'_> {
+        if self.is_v2() {
+            let empty: &[SessionTabV2] = &[];
+            let mut groups = [empty, empty];
+            for (side, group) in self.panes.iter().take(2).enumerate() {
+                groups[side] = &group.tabs;
+            }
+            return PaneGroupsRef::Borrowed(groups);
+        }
+        PaneGroupsRef::Owned(migrated_groups(&self.tabs))
     }
 
     /// Which tab of each migrated group was active. Pre-v2: the old active tab's place in the
@@ -2650,18 +2685,16 @@ impl Settings {
         let windows = self.last_windows();
         let group = |side: usize| {
             let mut tabs: Vec<SessionTabV2> = Vec::new();
-            let mut mine: Vec<SessionTabV2> = Vec::new();
             for w in &windows {
-                mine.extend(w.session.pane_groups()[side].iter().cloned());
-            }
-            for tab in mine.iter().filter(|t| t.pinned)
-            {
-                if !tabs.iter().any(|t| t.path == tab.path) {
-                    tabs.push(SessionTabV2 {
-                        home: false,
-                        page: None,
-                        ..tab.clone()
-                    });
+                let groups = w.session.pane_groups_ref();
+                for tab in groups.side(side).iter().filter(|t| t.pinned) {
+                    if !tabs.iter().any(|t| t.path == tab.path) {
+                        tabs.push(SessionTabV2 {
+                            home: false,
+                            page: None,
+                            ..tab.clone()
+                        });
+                    }
                 }
             }
             SessionPaneGroup {
@@ -2830,6 +2863,67 @@ mod tests {
         );
         s.search_network_auto = false;
         assert_eq!(s.searched_network(&[p(r"X:\")]), [p(r"\\nas\manual")]);
+    }
+
+    /// `pane_groups_ref` walks the same tabs as `pane_groups` for both the v2 and the pre-v2
+    /// form: a v2 session's own slices (borrowed, not cloned), or the migrated groups.
+    #[test]
+    fn pane_groups_ref_matches_pane_groups() {
+        let tab = |path: &str, pinned: bool| SessionTabV2 {
+            path: PathBuf::from(path),
+            pinned,
+            name: None,
+            home: false,
+            page: None,
+            expanded: Vec::new(),
+            other: serde_json::Map::new(),
+        };
+        let v2 = Session {
+            panes: vec![
+                SessionPaneGroup {
+                    tabs: vec![tab(r"C:\a", true), tab(r"C:\b", false)],
+                    active: 1,
+                    other: serde_json::Map::new(),
+                },
+                SessionPaneGroup {
+                    tabs: vec![tab(r"C:\c", false)],
+                    active: 0,
+                    other: serde_json::Map::new(),
+                },
+            ],
+            ..Session::default()
+        };
+        let groups = v2.pane_groups_ref();
+        let owned = v2.pane_groups();
+        assert_eq!(groups.side(0), owned[0].as_slice());
+        assert_eq!(groups.side(1), owned[1].as_slice());
+        assert!(matches!(&groups, PaneGroupsRef::Borrowed(_)));
+        // Borrowed, not cloned: the slice is the session's own.
+        assert!(std::ptr::eq(
+            groups.side(0).as_ptr(),
+            v2.panes[0].tabs.as_ptr()
+        ));
+
+        let legacy = Session {
+            tabs: vec![SessionTab {
+                panes: vec![PathBuf::from(r"C:\a"), PathBuf::from(r"C:\b")],
+                active_pane: 1,
+                ratio: 0.5,
+                pinned: true,
+                name: None,
+                synced: false,
+                home: false,
+                page: None,
+                expanded: Vec::new(),
+                other: serde_json::Map::new(),
+            }],
+            ..Session::default()
+        };
+        let groups = legacy.pane_groups_ref();
+        let owned = legacy.pane_groups();
+        assert_eq!(groups.side(0), owned[0].as_slice());
+        assert_eq!(groups.side(1), owned[1].as_slice());
+        assert!(matches!(&groups, PaneGroupsRef::Owned(_)));
     }
 
     /// A UTF-8 BOM from Notepad or PowerShell still loads instead of falling back to defaults,
