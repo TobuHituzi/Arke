@@ -134,11 +134,25 @@ impl Workspace {
 
     fn on_recycle_event(
         &mut self,
-        _: &Entity<RecycleBin>,
+        source: &Entity<RecycleBin>,
         event: &RecycleEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The bin in the unfocused pane acted on (closed, or a folder opened from it):
+        // its pane takes the keyboard first, so the folder opens in its tab (see
+        // `activate_owner_side`). A change in the bin or an answer to its question
+        // asked from elsewhere does not steal the keyboard.
+        if matches!(event, RecycleEvent::Close | RecycleEvent::OpenFolder(_))
+            && let Some(owner) = self
+                .pages
+                .recycle
+                .as_ref()
+                .filter(|p| p.view.entity_id() == source.entity_id())
+                .map(|p| p.owner.clone())
+        {
+            self.activate_owner_side(&owner, window, cx);
+        }
         match event {
             RecycleEvent::Close => self.close_recycle(window, cx),
             RecycleEvent::Changed => self.refresh_disk_space(cx),

@@ -275,15 +275,20 @@ impl Workspace {
     }
 
     /// The keyboard may be in the other pane than the focused one (its toolbar buttons and
-    /// path bar take clicks without an `Activated` from the list): the focused pane follows
-    /// the keyboard, so F6 and Tab go on from where it is. Cross-pane, so no timeline step.
-    fn sync_focus_to_keyboard(&mut self, window: &Window, cx: &gpui::App) {
+    /// path bar take clicks without an `Activated` from the list, and a page shown there
+    /// takes clicks the same way): the focused pane follows the keyboard, so F6 and Tab go
+    /// on from where it is. Cross-pane, so no timeline step.
+    pub(super) fn sync_focus_to_keyboard(&mut self, window: &Window, cx: &gpui::App) {
         for side in 0..2 {
             if side == self.focused {
                 continue;
             }
+            let page_here = self
+                .page_focus(side, cx)
+                .is_some_and(|f| f.is_focused(window));
             let view = self.panes[side].active_view().read(cx);
-            let here = view.toolbar_held(window)
+            let here = page_here
+                || view.toolbar_held(window)
                 || view.typing_in(window, cx).is_some()
                 || gpui::Focusable::focus_handle(view, cx).is_focused(window);
             if here {
@@ -399,22 +404,18 @@ impl Workspace {
     /// Every stop, in the order Tab goes (see [`Stop`]).
     fn stops(&self, cx: &mut gpui::App) -> Vec<Stop> {
         let page = self.page_focus(self.focused, cx).is_some();
-        // Both panes' lists are stops, left then right. While the focused pane shows a page
-        // the ring still holds only its list (the other pane's list stop returns with the
-        // stage-5 focus rework); a page in the other pane does not affect the ring.
-        let lists: Vec<Stop> = if page {
-            vec![Stop::List(self.focused)]
-        } else {
-            vec![Stop::List(0), Stop::List(1)]
-        };
+        // Both panes' lists are stops, left then right, always: a pane showing a page
+        // takes its list's stop (the page is that stop's content), so Tab reaches the
+        // other pane — and its page, if it has one — while a page is up in this one.
+        let lists: Vec<Stop> = vec![Stop::List(0), Stop::List(1)];
         let mut ring: Vec<Stop> = lists;
         if Self::sidebar_takes_keys(cx) {
             ring.push(Stop::Sidebar);
         }
         // While the focused pane shows a page, the path bar, the pane row and the search box
         // stay out of the ring (the page covers its pane's list, and its own search box is
-        // reached with Ctrl+F and F6, not in the round; see `step_stop`). The other pane's
-        // stops return with the stage-5 focus rework.
+        // reached with Ctrl+F and F6, not in the round; see `step_stop`). The stops above
+        // are the focused pane's, so they return as soon as Tab lands on the other pane.
         if !page {
             ring.extend([Stop::PathBar, Stop::Toolbar, Stop::Search]);
         } else if !Self::sidebar_takes_keys(cx) && self.shown_page_search(cx).is_some() {
@@ -458,7 +459,7 @@ impl Workspace {
             && !ring.contains(&Stop::Search)
         {
             let next = if forward {
-                ring[0]
+                Stop::List(self.focused)
             } else {
                 ring[ring.len() - 1]
             };
@@ -501,8 +502,8 @@ impl Workspace {
     ) {
         match stop {
             Stop::List(side) => {
-                if self.home_open(self.focused) {
-                    self.home_enter(forward, cx);
+                if self.home_open(side) {
+                    self.home_enter_at(side, forward, cx);
                 }
                 if side == self.focused {
                     self.focus_active(window, cx);
@@ -892,9 +893,10 @@ impl Workspace {
 /// 5. the search box, then, with Tab, its panel (scope, filters, contents), whose last row hands
 ///    Tab on to the first list.
 ///
-/// While the focused pane shows a page (Home, the Recycle Bin, ...), the stops are its page
-/// and the sidebar only, until the stage-5 focus rework; each section of the Home page
-/// (favorites, drives, ...) is a stop of its own.
+/// A pane showing a page takes its list's stop (the page is the stop's content), so both
+/// panes' stops are always in the round; each section of a Home page (favorites, drives,
+/// ...) is a stop of its own within it. The path bar, pane row and search box are the
+/// focused pane's stops, out of the round while it shows a page.
 /// Home's path bar (#479) is reached with Ctrl+L and F6; Tab from it goes on into the page.
 ///
 /// File Explorer's own order jumps around the window; this one follows F6, so the two keys

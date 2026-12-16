@@ -969,3 +969,54 @@ fn the_drag_default_dropdown_shows_and_changes_the_setting(cx: &mut TestAppConte
         "Enter closes the list"
     );
 }
+
+/// One Settings page at most, across both panes (stage 5 step 5): opening Settings
+/// while the other pane is focused switches to the pane and tab that already has
+/// it, instead of opening a second one there.
+#[gpui::test]
+fn open_settings_switches_to_the_pane_that_has_it(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    for dir in [r"C:\a", r"C:\b"] {
+        fs.insert_many(dir, 1);
+    }
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\a"));
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    let panel = ws
+        .update(cx, |ws, _| ws.settings_panel_for_test())
+        .expect("Settings is open");
+    assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 0);
+
+    // The right pane on C:\b, focused, Settings still up in the left.
+    let right = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
+    wait_until(cx, &right, "the right pane's first folder", |v| {
+        v.model.as_ref().is_some_and(|m| m.complete)
+    });
+    right.update(cx, |e, cx| e.navigate(PathBuf::from(r"C:\b"), NavKind::New, cx));
+    wait_until(cx, &right, "b", loaded(r"C:\b"));
+    ws.update_in(cx, |ws, window, cx| ws.activate_side(1, window, cx));
+    cx.run_until_parked();
+    assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 1);
+
+    // Opening Settings again: same page, in the left pane, now focused.
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert_eq!(ws.active_pane(), 0, "the pane that has Settings takes the focus");
+        assert_eq!(
+            ws.settings_panel_for_test(),
+            Some(panel.clone()),
+            "the same Settings page, not a second one"
+        );
+        assert_eq!(
+            all_pane_paths(ws, cx),
+            [
+                vec![PathBuf::from(r"C:\a"), PathBuf::from(r"C:\a")],
+                vec![PathBuf::from(r"C:\b")],
+            ],
+            "no new tab anywhere: the folder tab and Settings' tab on the left, C:\\b on the right"
+        );
+    });
+}

@@ -4474,3 +4474,144 @@ fn new_tabs_go_to_the_end_and_tabs_from_content_follow_their_opener(cx: &mut Tes
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 10);
     assert_eq!(active(&ws, cx), 1);
 }
+
+/// Tab reaches the other pane while the focused pane shows Home (stage 5 step 5):
+/// both panes' lists/pages are stops, so the ring goes Home → the other pane's
+/// list → … → back to Home, and the other pane stays usable (a new tab opened
+/// there by the palette) with Home still up in its column throughout.
+#[gpui::test]
+fn tab_reaches_the_other_pane_while_home_is_shown(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    for dir in [r"C:\a", r"C:\b"] {
+        fs.insert_many(dir, 1);
+    }
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\a"));
+    // The right pane on C:\b, the left (Home's) pane focused again.
+    split_to(&ws, cx, r"C:\b");
+    ws.update_in(cx, |ws, window, cx| ws.activate_side(0, window, cx));
+    cx.run_until_parked();
+    open_home(cx, false);
+    cx.run_until_parked();
+    assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 0, "Home is in the left pane");
+    assert!(
+        cx.debug_bounds("home-path-row").is_some(),
+        "Home is shown in its column"
+    );
+
+    // Tab on until the right pane has the keyboard.
+    for _ in 0..15 {
+        if ws.update(cx, |ws, _| ws.active_pane()) == 1 {
+            break;
+        }
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.active_pane()),
+        1,
+        "Tab reached the other pane"
+    );
+    assert!(
+        cx.debug_bounds("home-path-row").is_some(),
+        "Home stayed up in its column"
+    );
+
+    // The other pane is usable: a new tab on its current folder opened there
+    // (Ctrl+T set to do that straight away), Home untouched.
+    use crate::settings::NewTabAction;
+    change(cx, |s| s.new_tab = NewTabAction::CurrentFolder);
+    cx.simulate_keystrokes("ctrl-t");
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            all_pane_paths(ws, cx),
+            [vec![p(r"C:\a")], vec![p(r"C:\b"), p(r"C:\b")]],
+            "the new tab landed in the right pane"
+        );
+    });
+    assert!(
+        cx.debug_bounds("home-path-row").is_some(),
+        "Home is still shown in the left column"
+    );
+
+    // And Tab comes back to the Home pane.
+    for _ in 0..20 {
+        if ws.update(cx, |ws, _| ws.active_pane()) == 0 {
+            break;
+        }
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.active_pane()),
+        0,
+        "Tab returned to the pane showing Home"
+    );
+}
+
+/// Clicking a page in the unfocused pane moves the focus to that pane and acts
+/// there (stage 5 step 5): the favorite picked on the left's Home opens in the
+/// left tab, the right pane unchanged.
+#[gpui::test]
+fn clicking_a_page_in_the_other_pane_focuses_it(cx: &mut TestAppContext) {
+    use crate::settings::SettingsStore;
+    let fs = FakeFs::new();
+    for dir in [r"C:\a", r"C:\b", r"C:\c"] {
+        fs.insert_many(dir, 1);
+    }
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\a"));
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.favorites = Some(vec![p(r"C:\b")]), cx)
+        });
+    });
+    cx.run_until_parked();
+    open_home(cx, false);
+    cx.run_until_parked();
+    // The right pane on C:\c, focused; Home stays up in the left.
+    split_to(&ws, cx, r"C:\c");
+    assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 1);
+    assert!(cx.debug_bounds("home-path-row").is_some(), "Home is still shown");
+
+    // Click the favorite card on the unfocused pane's Home: that pane takes the
+    // focus (the page stays up until the card is picked for real).
+    let card = cx
+        .debug_bounds(r"home-favorite C:\b")
+        .expect("the favorite card is drawn in the left column");
+    cx.simulate_click(card.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.active_pane()),
+        0,
+        "the pane that was clicked takes the focus"
+    );
+    assert!(cx.debug_bounds("home-path-row").is_some(), "Home is still shown");
+
+    // Picking it for real (a double click, as the click setting has it) opens the
+    // favorite in that pane's tab; the right pane is unchanged.
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Left,
+        position: card.center(),
+        modifiers: gpui::Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        button: gpui::MouseButton::Left,
+        position: card.center(),
+        modifiers: gpui::Modifiers::none(),
+        click_count: 2,
+    });
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            all_pane_paths(ws, cx),
+            [vec![p(r"C:\b")], vec![p(r"C:\c")]],
+            "the favorite opened in the left tab; the right pane is unchanged"
+        );
+    });
+}

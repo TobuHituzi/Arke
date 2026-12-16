@@ -1522,11 +1522,22 @@ impl Workspace {
 
     fn on_welcome_event(
         &mut self,
-        _: &Entity<WelcomePage>,
+        source: &Entity<WelcomePage>,
         event: &WelcomeEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The welcome page in the unfocused pane acted on: its pane takes the keyboard
+        // first, so Get started turns its tab into Home (see `activate_owner_side`).
+        if let Some(owner) = self
+            .pages
+            .welcome
+            .as_ref()
+            .filter(|p| p.view.entity_id() == source.entity_id())
+            .map(|p| p.owner.clone())
+        {
+            self.activate_owner_side(&owner, window, cx);
+        }
         match event {
             WelcomeEvent::Started => self.welcome_started(window, cx),
             WelcomeEvent::Close => self.close_welcome(window, cx),

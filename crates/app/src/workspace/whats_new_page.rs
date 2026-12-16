@@ -1184,13 +1184,26 @@ impl Workspace {
 
     fn on_whats_new_event(
         &mut self,
-        _: &Entity<WhatsNewPage>,
+        source: &Entity<WhatsNewPage>,
         event: &WhatsNewEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
-            WhatsNewEvent::Close => self.close_whats_new(window, cx),
+            WhatsNewEvent::Close => {
+                // Closed from the unfocused pane: its pane takes the keyboard first,
+                // so it lands on the folder under the page (see `activate_owner_side`).
+                if let Some(owner) = self
+                    .pages
+                    .whats_new
+                    .as_ref()
+                    .filter(|p| p.view.entity_id() == source.entity_id())
+                    .map(|p| p.owner.clone())
+                {
+                    self.activate_owner_side(&owner, window, cx);
+                }
+                self.close_whats_new(window, cx)
+            }
         }
     }
 

@@ -956,3 +956,107 @@ fn folders_from_the_temp_folder_are_not_added(cx: &mut TestAppContext) {
     }
     assert_eq!(pinned(cx), [p(r"C:\f\two"), p(r"C:\p")]);
 }
+
+/// A tab let go over a page column lands at the end of that pane's tabs (stage 5
+/// step 5): the page's own tab stays behind it, and that pane takes the focus.
+#[gpui::test]
+fn a_tab_dropped_on_a_page_column_moves_to_that_panes_end(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    for dir in [r"C:\a", r"C:\b", r"C:\c"] {
+        fs.insert_many(dir, 1);
+    }
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "a", loaded(r"C:\a"));
+    open_tabs(&ws, cx, &[r"C:\b"]);
+    let right = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
+    right.update(cx, |e, cx| e.navigate(p(r"C:\c"), NavKind::New, cx));
+    wait_until(cx, &right, "c", loaded(r"C:\c"));
+    // Home over the right pane's tab.
+    ws.update_in(cx, |ws, window, cx| ws.activate_side(1, window, cx));
+    open_home(cx, false);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("home-path-row").is_some(), "Home is shown");
+
+    // Drag the left pane's b tab over the Home page and let go there.
+    start_tab_drag(cx, "tab-1");
+    let target = cx.debug_bounds("tab-2").expect("the right pane's tab");
+    let over_page = point(target.center().x, target.bottom() + px(200.));
+    release_at(cx, over_page, gpui::Modifiers::none());
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            all_pane_paths(ws, cx),
+            [vec![p(r"C:\a")], vec![p(r"C:\c"), p(r"C:\b")]],
+            "b landed at the end of the right pane, after the tab showing Home"
+        );
+        assert_eq!(ws.focused_pane(), 1, "that pane takes the focus");
+    });
+    // The Home tab is still there behind the moved one (the snapshot saves it as
+    // the first right-pane tab showing Home).
+    let snapshot = ws.update(cx, |ws, cx| ws.session_snapshot(cx));
+    assert!(
+        snapshot.panes[1].tabs[0].home,
+        "the Home tab survived the drop: {snapshot:?}"
+    );
+}
+
+/// Files still drag in the other pane while a page is shown in this one, and a
+/// file let go over the page itself goes nowhere (stage 5 step 5): pages take
+/// no file drops.
+#[gpui::test]
+fn files_drag_in_the_other_pane_while_settings_is_shown(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\l", vec![]);
+    fs.insert_dir(r"C:\r", vec![dir("sub"), file("a.txt", 1)]);
+    fs.insert_dir(r"C:\r\sub", vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\l");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "l", loaded(r"C:\l"));
+    let right = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
+    right.update(cx, |e, cx| e.navigate(p(r"C:\r"), NavKind::New, cx));
+    wait_until(cx, &right, "r", loaded(r"C:\r"));
+    // Settings over the left pane (the focused one); the right pane stays a folder.
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    assert!(
+        read_settings(&ws, cx, |_, _| ()).is_some(),
+        "Settings is shown in the left column"
+    );
+
+    // a.txt (row 1, after the sub folder) let go over the Settings page: nothing happens.
+    start_row_drag(cx, &right, 1);
+    let strip = cx.debug_bounds("tab-strip-0").expect("the left pane's strip");
+    release_at(
+        cx,
+        point(strip.center().x, strip.bottom() + px(200.)),
+        Modifiers::none(),
+    );
+    assert!(shell.ops().is_empty(), "no file drop on a page: {:?}", shell.ops());
+
+    // The same file onto the sub folder in its own pane: moved, page still up.
+    start_row_drag(cx, &right, 1);
+    let (bounds, height) = right.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let sub = point(bounds.left() + px(60.), bounds.top() + height * 0.5);
+    release_at(cx, sub, Modifiers::none());
+    wait_shell("move", || !shell.ops().is_empty());
+    // The drag started in the unfocused pane, so the drop policy takes it as a
+    // copy into the folder rather than a move within it; either way a.txt
+    // landed in sub, which is the operability being proved here.
+    let ops = shell.ops();
+    let (sources, dest) = match &ops[0] {
+        FileOp::Move { sources, dest } => (sources, dest),
+        FileOp::Copy { sources, dest } => (sources, dest),
+        other => panic!("unexpected op {other:?}"),
+    };
+    assert_eq!(dest, &PathBuf::from(r"C:\r").join("sub"));
+    assert_eq!(sources.len(), 1);
+    assert!(
+        sources[0].display().to_string().ends_with("a.txt"),
+        "{sources:?}"
+    );
+    assert!(
+        read_settings(&ws, cx, |_, _| ()).is_some(),
+        "Settings is still shown in the left column"
+    );
+}

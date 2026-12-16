@@ -6,9 +6,9 @@ Base: bed81cd (v0.13.1), branch `pane-tabs`. Design canon:
 
 Model: `Workspace { panes: [PaneGroup; 2], focused, ratio, synced, compare }`,
 `PaneGroup { tabs: Vec<Tab>, active }`, new `Tab` = old `Pane` + id/pinned/name.
-Fixed 2 panes, always visible (stage 2). Pages render in their owning pane's column
-(stage 5 step 1); every page's layout is fitted to half width (steps 2–4). Step 5
-(focus ring, preview, drop zones, remaining test rewrites) is all that is left.
+Fixed 2 panes, always visible (stage 2). Pages render in their owning pane's column,
+fitted to half width, with the focus ring, preview and drop behavior of stage 5
+complete (steps 1–5, below).
 Last tab in a pane: closing it replaces it with a home-folder tab in that pane;
 the window only closes when the last tab of *both* panes is closed (existing
 `LastTabAction` then applies). Sidebar vertical tabs, title-bar tabs and
@@ -279,6 +279,67 @@ right margin):
   Full lib suite under cargo-nextest: **1653 passed, 0 failed, 565 skipped** —
   the first fully green run since stage 5 began; every page now fits its column.
 
+### Stage 5 step 5 — focus, preview, drops (done; stage 5 complete)
+
+- **Tab/F6 ring**: both panes' lists are Tab stops always, a page taking its
+  pane's list stop (the path bar/pane row/search stops remain the focused pane's,
+  out of the round while it shows a page, back in as soon as Tab lands on the
+  other pane); F6 stays per focused pane, its List region taken by the page.
+  `sync_focus_to_keyboard` now also follows a page's focus (a click in the other
+  pane's page took focus without an `Activated`), and render syncs it every frame,
+  so clicking the other pane — folder, page, path bar or toolbar — moves the
+  focus there while that pane's page stays up. Page actions from an unfocused
+  pane (a Home card picked/opened, Recycle closed or a folder opened from it,
+  Settings' Reveal/What's New, What's New's Close, Welcome's Get started) first
+  give that pane the keyboard (`activate_owner_side`), so they land in their own
+  tab; Home's Tab-enter now takes the target pane's side.
+- **Shared preview**: hidden while the *focused* pane shows a page (its folder
+  under the page has no selection to preview); the reserved width returns to the
+  pane columns. A page in the unfocused pane does not affect it.
+- **Tab drop on a page column**: the cross-pane drop overlay already covers the
+  whole column, page included — letting go there moves the tab to the end of
+  that pane (its page tab stays behind it). File drops on a page do nothing
+  (only a page's own card targets, like Home's favorites, take files, as before).
+- **Tests** (`cargo check -p arke-app --tests` and `cargo build -p arke-app`
+  pass; `target/debug/arke` built): new tests
+  `tab_reaches_the_other_pane_while_home_is_shown` (ring reaches the other pane
+  and back, a tab added there by Ctrl+T with Home up throughout),
+  `clicking_a_page_in_the_other_pane_focuses_it` (single click moves focus,
+  double click opens the favorite in that pane's tab),
+  `a_tab_dropped_on_a_page_column_moves_to_that_panes_end`,
+  `files_drag_in_the_other_pane_while_settings_is_shown` (a file let go over
+  Settings does nothing; onto a folder in the other pane it lands),
+  `open_settings_switches_to_the_pane_that_has_it` (go_to_page uniqueness
+  across panes: same panel, focus switches, no new tab),
+  `no_shared_preview_while_the_focused_pane_shows_a_page`, and
+  `pages_in_both_panes_come_back_together` (v2 session with Home left + Settings
+  right restores and saves back both). Serial subsets green: tabs (55),
+  tab_drag (13), settings_page (18), preview_pane (3), keyboard_reach (48, the
+  page walks included); startup's two cold-start tests still interfere in one
+  shared process (pre-existing, pass one-per-process). Full lib suite under
+  cargo-nextest: **1658 passed + the 2 slow sort-flyout tests (which timed out
+  at 90s under parallel load but pass alone in ~55s), 0 failed, 565 skipped**
+  (1660 run) — effectively fully green.
+
+### Stage 5 — completion summary
+
+Steps 1–5 (commits `5167e43`, `7b57deb`, `1fc0043`, `dc2dca8`, and this step's):
+pages went from full-window takeover to rendering inside their owning pane's
+column (`pane_page`), with side-aware predicates (rendering per pane, keyboard
+per focused pane), every page's layout fitted to its column width (Home,
+Settings incl. its search box, Recycle, What's New, Welcome; Workspaces is a
+window dialog and needed none), the Tab/F6 ring treating a page as its pane's
+list stop with focus following clicks into either pane, no shared preview while
+the focused pane shows a page, tab drops accepted on a page column as
+move-to-end (no file drops on pages), and session restore bringing back pages
+in both panes at once. Same-kind page uniqueness and the session/API formats
+are unchanged. Remaining known items are below; none is a stage-5 defect:
+a page's own header search box and the focused folder's title-row search both
+show while a page is focused (title-row/PathBoxSlot unification was left to the
+pages' own steps and only sized to the column here), and
+`settings_about_shows_it_and_turns_it_off` still fails in a shared process
+only (passes alone and under nextest, as since step 1).
+
 ## Verification (final)
 
 - `cargo check -p arke-app` and `--tests` pass; `cargo build -p arke-app` links (3m44s here,
@@ -296,15 +357,11 @@ right margin):
 
 ## Known gaps / follow-ups
 
-- Stage 5 step 5 not done: the F6/focus ring over a page in one pane (the other
-  pane's list is still out of the ring while the focused pane shows a page), the
-  shared preview while a page is focused, the tab drop zone on a page column
-  (the cross-pane overlay already covers it; its semantics there are step 5's to
-  confirm), and the remaining page test rewrites/new tests that the other pane
-  stays operable. Steps 1–4 (above) put the pages in their pane columns and
-  fitted every page's layout to it. `settings_about_shows_it_and_turns_it_off`
-  also still fails serially in a shared process (passes alone and under
-  nextest), as it has since step 1.
+- Stage 5 is complete (steps 1–5 above). Left from it: a focused page's header
+  search box and the focused folder's title-row search box both show (sized to
+  their rows/columns, not unified into one slot), and
+  `settings_about_shows_it_and_turns_it_off` still fails serially in a shared
+  process (passes alone and under nextest), as it has since step 1.
 - The new access-key letters (`access.copy_to_peer` = Y, `access.move_to_peer` = V) and the
   `tabs.drop_other_pane` sentence are English-chosen in every locale; localize them properly.
 - `ctx.split_on`/`ctx.split_off` strings remain for now-unreachable states.
@@ -317,4 +374,4 @@ right margin):
   `libfontconfig-dev`, `libgio-2.0-dev` and `libxkbcommon-x11-dev`, broken `.so`
   symlinks repointed at the system runtimes, `ARKE_UNPORTED=1`) and deleted them again
   after verification, rebuildable the same way from `apt-get download`. Step 2
-  recreated and re-deleted them the same way. Steps 3–4 did the same.
+  recreated and re-deleted them the same way. Steps 3–5 did the same.

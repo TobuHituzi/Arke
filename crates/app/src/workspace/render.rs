@@ -58,6 +58,12 @@ impl Render for Workspace {
         });
         self.tab_layout.borrow_mut().clear();
         self.sync_locks(cx);
+        // The focused pane follows the keyboard wherever a click put it — the other
+        // pane's list arrives as `Activated`, but its page, path bar and toolbar take
+        // clicks without one — so a click in the other pane (on its page included)
+        // moves the focus there while that pane's page stays up. (Tab/F6 sync too, in
+        // `sync_focus_to_keyboard`'s own callers.)
+        self.sync_focus_to_keyboard(window, cx);
         self.sync_panes(cx);
         self.settings_follow_navigation(cx);
         self.recycle_follow_navigation(cx);

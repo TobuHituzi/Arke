@@ -361,3 +361,43 @@ fn a_landing_preview_redraws_only_the_preview(cx: &mut TestAppContext) {
     );
     assert!(preview_notified.get() >= 1, "the preview redrew");
 }
+
+/// While the focused pane shows a page there is no shared preview (stage 5
+/// step 5): the selection under the page has nothing to preview, and the width
+/// the preview reserved returns to the pane columns. Switching back to a folder
+/// tab in the same pane brings it back.
+#[gpui::test]
+fn no_shared_preview_while_the_focused_pane_shows_a_page(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\p", vec![file("a.txt", 5), file("b.txt", 5)]);
+    fs.set_content(Path::new(r"C:\p\a.txt"), b"hello".to_vec());
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\p");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\p"));
+    view.update(cx, |v, cx| {
+        v.display.preview_pane = true;
+        cx.notify();
+    });
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.preview_pane = true, cx);
+        });
+    });
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    let shared = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update(cx, |ws, _| ws.shared_preview_for_test()).is_some()
+    };
+    assert!(shared(&ws, cx), "the preview is up for the selection");
+
+    // Home in a new tab of the focused pane: the preview goes, its width returns
+    // to the columns.
+    open_home(cx, true);
+    cx.run_until_parked();
+    assert!(!shared(&ws, cx), "no preview while Home covers the pane");
+
+    // Back on the folder tab: the preview is there again.
+    cx.simulate_keystrokes("ctrl-tab");
+    cx.run_until_parked();
+    assert!(shared(&ws, cx), "the preview returns with the folder tab");
+}

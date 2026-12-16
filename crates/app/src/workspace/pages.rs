@@ -368,6 +368,24 @@ impl Workspace {
         self.locate_id(owner.view)
     }
 
+    /// A page in the unfocused pane was acted on (its card clicked, its button pressed):
+    /// that pane takes the keyboard first, so what the act does lands there — in its
+    /// tab, on its folder — while the page itself stays up in its column. (Clicking the
+    /// other *folder* pane already arrives as `Activated`; a page takes clicks without
+    /// one, like a toolbar or path bar does — see `sync_focus_to_keyboard` for Tab/F6.)
+    pub(super) fn activate_owner_side(
+        &mut self,
+        owner: &Owner,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((side, _)) = self.tab_of(owner)
+            && side != self.focused
+        {
+            self.activate_side(side, window, cx);
+        }
+    }
+
     /// The owning tab's list view, or `None` once it is closed.
     pub(super) fn owner_view(
         &self,

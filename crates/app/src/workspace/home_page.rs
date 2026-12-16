@@ -176,9 +176,10 @@ impl Workspace {
             .is_some_and(|p| p.view.update(cx, |home, cx| home.tab_section(forward, cx)))
     }
 
-    /// Tab or Shift+Tab brings the keyboard to the Home page: its first or last section.
-    pub(super) fn home_enter(&self, forward: bool, cx: &mut Context<Self>) {
-        if let Some(p) = self.home_at(self.focused) {
+    /// Tab or Shift+Tab brings the keyboard to pane `side`'s Home page: its first or
+    /// last section.
+    pub(super) fn home_enter_at(&self, side: usize, forward: bool, cx: &mut Context<Self>) {
+        if let Some(p) = self.home_at(side) {
             p.view.update(cx, |home, cx| home.enter(forward, cx));
         }
     }
@@ -331,11 +332,22 @@ impl Workspace {
 
     fn on_home_event(
         &mut self,
-        _: &Entity<HomePage>,
+        source: &Entity<HomePage>,
         event: &HomeEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A Home in the unfocused pane acted on: its pane takes the keyboard first, so
+        // what it opens or searches lands in its tab (see `activate_owner_side`).
+        if let Some(owner) = self
+            .pages
+            .homes
+            .iter()
+            .find(|p| p.view.entity_id() == source.entity_id())
+            .map(|p| p.owner.clone())
+        {
+            self.activate_owner_side(&owner, window, cx);
+        }
         // Right click on a card or a recent file: its menu, Home stays.
         match event {
             HomeEvent::PlaceMenu { path, position } => {

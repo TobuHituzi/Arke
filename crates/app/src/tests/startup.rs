@@ -342,3 +342,68 @@ fn a_window_opened_on_request_is_timed_from_the_request(cx: &mut TestAppContext)
     let first = first.expect("first frame timed");
     assert!(first < Duration::from_secs(60), "{first:?}");
 }
+
+/// Pages open in both panes come back together (stage 5 step 5): a session with
+/// Home in the left pane's tab and Settings in the right's restores both, each in
+/// its own column, and saves back the same form.
+#[gpui::test]
+fn pages_in_both_panes_come_back_together(cx: &mut TestAppContext) {
+    use crate::settings::{SessionPage, SessionPaneGroup, SessionTabV2};
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\a", 3);
+    fs.insert_many(r"C:\b", 3);
+    let tab = |path: &str, home: bool, page: Option<SessionPage>| SessionTabV2 {
+        path: PathBuf::from(path),
+        pinned: false,
+        name: None,
+        home,
+        page,
+        expanded: Vec::new(),
+        other: serde_json::Map::new(),
+    };
+    let session = crate::settings::Session {
+        panes: vec![
+            SessionPaneGroup {
+                tabs: vec![tab(r"C:\a", true, None)],
+                active: 0,
+                other: serde_json::Map::new(),
+            },
+            SessionPaneGroup {
+                tabs: vec![tab(r"C:\b", false, Some(SessionPage::Settings))],
+                active: 0,
+                other: serde_json::Map::new(),
+            },
+        ],
+        focused_pane: 1,
+        ratio: 0.5,
+        synced: false,
+        workspace: None,
+        tabs: Vec::new(),
+        active: 0,
+        other: serde_json::Map::new(),
+    };
+    let process_start = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+    let (ws, cx) = cold_window(cx, fs, session.clone(), process_start, None);
+    cx.run_until_parked();
+    // Both pages are back and drawn, each in its own column: Home's path row in
+    // the left, Settings' category list in the right (tab_names only reads the
+    // first strip, so the snapshot below is what proves both).
+    assert!(
+        cx.debug_bounds("home-path-row").is_some(),
+        "Home is drawn in the left column"
+    );
+    assert!(
+        cx.debug_bounds("settings-nav").is_some(),
+        "Settings is drawn in the right column"
+    );
+    // And the session saves back as it came in.
+    let snapshot = ws.update(cx, |ws, cx| ws.session_snapshot(cx));
+    assert_eq!(snapshot.panes.len(), 2);
+    assert!(snapshot.panes[0].tabs[0].home, "Home saved in the left pane");
+    assert_eq!(
+        snapshot.panes[1].tabs[0].page,
+        Some(SessionPage::Settings),
+        "Settings saved in the right pane"
+    );
+    assert_eq!(snapshot.focused_pane, 1);
+}

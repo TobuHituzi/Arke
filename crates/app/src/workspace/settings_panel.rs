@@ -583,11 +583,24 @@ impl Workspace {
     /// What the Settings page asks of the window.
     fn on_settings_event(
         &mut self,
-        _: &Entity<SettingsPanel>,
+        source: &Entity<SettingsPanel>,
         event: &SettingsEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Settings in the unfocused pane asked to reveal a folder or open What's new:
+        // its pane takes the keyboard first, so the folder opens in its tab and What's
+        // new beside it (see `activate_owner_side`).
+        if matches!(event, SettingsEvent::Reveal(_) | SettingsEvent::WhatsNew(_))
+            && let Some(owner) = self
+                .pages
+                .settings
+                .as_ref()
+                .filter(|p| p.panel.entity_id() == source.entity_id())
+                .map(|p| p.owner.clone())
+        {
+            self.activate_owner_side(&owner, window, cx);
+        }
         match event {
             SettingsEvent::Close => self.close_settings(&CloseSettings, window, cx),
             SettingsEvent::Reveal(path) => self.reveal_in_tab(path, window, cx),

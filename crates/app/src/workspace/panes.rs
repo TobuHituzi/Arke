@@ -118,8 +118,14 @@ impl Workspace {
         // Split view shows one preview for the window, at its right end, following the focused
         // pane. A side in the column view previews in its own last column instead, so none is
         // drawn then: it would only say so, in a panel taking room from the columns (#806).
+        // While the focused pane shows a page there is no preview either (the page is what
+        // the pane shows; the folder under it has no selection to preview): the width it
+        // reserved returns to the pane columns.
         let focused = self.panes[self.focused].active_tab().view.read(cx);
-        let shared = if focused.display.preview_pane && !focused.columns_active() {
+        let shared = if focused.display.preview_pane
+            && !focused.columns_active()
+            && !self.page_shown(self.focused)
+        {
             let mins: [gpui::Pixels; 2] = [0, 1].map(|side| {
                 self.panes[side].active_view().read(cx).bare_list_width()
             });
