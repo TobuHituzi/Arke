@@ -2154,7 +2154,8 @@ access.copy:
   th: "C"
 # "Copy to other pane" / "Move to other pane" (Alt+C / Alt+M): letters of their labels that the
 # neighboring rows (Copy, Paste, Properties) leave free in English; other languages take the
-# same letter until localized.
+# same letter until localized. Japanese checked 2026-12-16: Y/V are free in the file menu
+# (Copy=C, Paste=P, Properties=R, Copy path=A), so ja keeps Y/V.
 access.copy_to_peer:
   en: "Y"
   zh-TW: "Y"

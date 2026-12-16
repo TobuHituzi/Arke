@@ -4566,7 +4566,7 @@ tabs.drop_other_pane:
   de: "Loslassen, um \u201e%{name}\u201c in den anderen Bereich zu verschieben"
   es: "Suelte para mover \u201c%{name}\u201d al otro panel"
   pt-BR: "Solte para mover \u201c%{name}\u201d para o outro painel"
-  ja: "ドロップして「%{name}」をもう一方のペインに移動"
+  ja: "離すと「%{name}」をもう一方のペインに移動します"
   ru: "Отпустите, чтобы переместить \u00ab%{name}\u00bb в другую панель"
   fr: "Déposer pour déplacer \u00ab %{name} \u00bb vers l'autre volet"
   ko: "놓으면 \u201c%{name}\u201d을(를) 다른 창으로 이동합니다"
