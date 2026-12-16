@@ -225,7 +225,8 @@ fn density_sets_the_gaps_around_the_paper(cx: &mut TestAppContext) {
             SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.density = density, cx));
         });
         cx.run_until_parked();
-        let paper = cx.debug_bounds("paper").expect("paper drawn");
+        // The right (unfocused) pane's paper ends at the window's right edge.
+        let paper = cx.debug_bounds("paper-inactive").expect("paper drawn");
         let window = cx.update(|window, _| window.viewport_size());
         let right = window.width - paper.right();
         let bottom = window.height - paper.bottom();

@@ -222,7 +222,16 @@ impl Explorer {
             .with_transformation(gpui::Transformation::rotate(gpui::radians(turn)));
         let button = div()
             .id("sort-options")
-            .debug_selector(|| "sort-options".to_owned())
+            .debug_selector({
+                let focused_pane = self.pane.active;
+                move || {
+                    if focused_pane {
+                        "sort-options".to_owned()
+                    } else {
+                        "sort-options-inactive".to_owned()
+                    }
+                }
+            })
             .a11y_button(t!("view.sort"))
             .a11y_open_close(open, cx.entity().downgrade(), |this, window, cx| {
                 this.toggle_sort_options_by_key(window, cx);
