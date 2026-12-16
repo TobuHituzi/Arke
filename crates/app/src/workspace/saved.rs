@@ -386,7 +386,7 @@ impl Workspace {
 
     /// Opens the saved workspace `name`: its tabs replace the open ones in each pane, except
     /// pinned tabs, which stay (a pinned tab the workspace also has in that pane isn't opened
-    /// twice). The replaced tabs can be brought back with Ctrl+Shift+T.
+    /// twice). One Ctrl+Shift+T brings the replaced tabs back.
     pub(crate) fn open_saved_workspace(
         &mut self,
         name: &str,
@@ -452,15 +452,7 @@ impl Workspace {
                 }
             }
         }
-        // Close the replaced tabs from the back so indices stay valid.
-        for side in 0..2 {
-            for ix in (0..self.panes[side].tabs.len()).rev() {
-                if replaced.contains(&self.panes[side].tabs[ix].id) {
-                    self.remember_closed(side, ix, cx);
-                    self.panes[side].tabs.remove(ix);
-                }
-            }
-        }
+        self.close_replaced(&replaced, cx);
         // A pane the workspace left empty (it had no tabs for it) keeps a home tab.
         for side in 0..2 {
             if self.panes[side].tabs.is_empty() {

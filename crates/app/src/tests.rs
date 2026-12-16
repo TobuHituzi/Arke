@@ -46,6 +46,7 @@ mod elevate;
 mod expanded_more_options;
 mod external_programs;
 mod extract_queue;
+mod extract_undo;
 mod favorites;
 mod finish_first;
 mod focus_back_by_size;
@@ -54,6 +55,7 @@ mod folder_views;
 mod follow_rename;
 mod idle;
 mod integration_api;
+mod item_decoration;
 mod keyboard_reach;
 mod known_folder_icons;
 mod layout_entry;
@@ -64,6 +66,7 @@ mod list_view;
 mod live_preview_save;
 #[cfg(windows)]
 mod live_recycle;
+mod made_undo;
 mod menu_content;
 mod menu_customize;
 mod menu_parts;
@@ -75,6 +78,7 @@ mod ops_panel;
 mod page_filter;
 mod paste_data;
 mod photo_wall;
+mod place_menus;
 mod place_names;
 mod popup_menus;
 mod preview_info;
@@ -390,6 +394,8 @@ struct FakeShell {
     revealed: Mutex<Vec<(PathBuf, bool)>>,
     /// Undos that ran.
     undone: Mutex<Vec<crate::shell::Undo>>,
+    /// Restoring an item from the fake recycle bin into a folder puts a real, empty file there.
+    restores_files: std::sync::atomic::AtomicBool,
     /// Fake recycle bin, plus names that were permanently deleted.
     recycled: Mutex<Vec<crate::shell::RecycledItem>>,
     /// The fake bin is listed this many items at a time (0: all at once).
@@ -428,6 +434,8 @@ struct FakeShell {
     ran: Mutex<Vec<(String, PathBuf)>>,
     /// Folders a terminal was opened in.
     terminals: Mutex<Vec<PathBuf>>,
+    /// A terminal and File Explorer can't be started.
+    refuse_programs: std::sync::atomic::AtomicBool,
     /// When dragging out to another app, simulate dragging back into Arke.
     drag_returns: std::sync::atomic::AtomicBool,
     /// Another program's window is on top of Arke at the cursor.
@@ -469,11 +477,14 @@ struct FakeShell {
     folder_visits: Mutex<Vec<(u64, Option<PathBuf>)>>,
     /// Panes whose announced folder was shown again (F5).
     folder_revisits: Mutex<Vec<u64>>,
+    /// Times the system's default sound was played (`beep`).
+    beeps: std::sync::atomic::AtomicUsize,
     visit_changed: Mutex<Option<Box<dyn Fn() + Send>>>,
-    /// The items each read of upload states asked about (`cloud_pending_items`), and the ones
-    /// that read as uploading.
+    /// The items each read of provider states asked about (`cloud_item_states`), the ones that
+    /// read as uploading, and the folders that read as holding something online-only.
     pub(crate) provider_reads: Mutex<Vec<Vec<Arc<str>>>>,
     pub(crate) uploading: Mutex<Vec<Arc<str>>>,
+    pub(crate) holding_online_only: Mutex<Vec<Arc<str>>>,
     visit_select: Mutex<Option<SelectCallback>>,
     /// Network probe handed to the directory service (servers and their shares).
     net_probe: Mutex<Option<Arc<dyn arke_core::net::NetProbe>>>,
@@ -927,7 +938,7 @@ impl Shell for FakeShell {
         (self.file_op(op, owner), undo)
     }
 
-    fn net_connect(&self, request: &crate::shell::NetConnect) -> Result<(), ShellError> {
+    fn net_connect(&self, request: &crate::shell::NetConnect) -> Result<Option<u32>, ShellError> {
         assert!(
             !arke_core::fs::is_ui_thread(),
             "net_connect called on the UI thread"
@@ -938,7 +949,9 @@ impl Shell for FakeShell {
             Some((_, password)) if password == "wrong" => {
                 Err(crate::shell::NetError::BadLogin.into())
             }
-            _ => Ok(()),
+            // Connects, but Windows refuses to keep the credentials (error 5).
+            Some((_, password)) if password == "unsaved" && request.remember => Ok(Some(5)),
+            _ => Ok(None),
         }
     }
 
@@ -1084,6 +1097,11 @@ impl Shell for FakeShell {
             !arke_core::fs::is_ui_thread(),
             "recycle_restore_to called on the UI thread"
         );
+        if self.restores_files.load(Ordering::Relaxed) {
+            for item in items {
+                std::fs::write(dest.join(&item.name), "").unwrap();
+            }
+        }
         self.recycled.lock().retain(|kept| !items.contains(kept));
         self.undone.lock().push(crate::shell::Undo::PutBack(
             items
@@ -1530,6 +1548,9 @@ impl Shell for FakeShell {
             !arke_core::fs::is_ui_thread(),
             "open_terminal called on the UI thread"
         );
+        if self.refuse_programs.load(Ordering::Relaxed) {
+            return Err(ShellError::Unsupported);
+        }
         self.terminals.lock().push(dir.to_path_buf());
         Ok(())
     }
@@ -1644,7 +1665,11 @@ impl Shell for FakeShell {
         self.shortcuts_made
             .lock()
             .push((sources.to_vec(), dest.to_path_buf()));
-        Ok(Vec::new())
+        let made = sources.iter().filter_map(|source| {
+            let name = source.file_name()?.to_string_lossy();
+            Some(dest.join(format!("{name} - Shortcut.lnk")))
+        });
+        Ok(made.collect())
     }
 
     fn set_cloud_pin(
@@ -1662,6 +1687,9 @@ impl Shell for FakeShell {
 
     fn reveal_in_explorer(&self, path: &Path, select: bool) -> Result<(), ShellError> {
         assert!(!arke_core::fs::is_ui_thread());
+        if self.refuse_programs.load(Ordering::Relaxed) {
+            return Err(ShellError::Unsupported);
+        }
         self.revealed.lock().push((path.to_path_buf(), select));
         Ok(())
     }
@@ -1945,13 +1973,26 @@ impl Shell for FakeShell {
         self.cloud.lock().clone()
     }
 
-    fn cloud_pending_items(&self, _: &Path, items: &[(Arc<str>, bool)]) -> Vec<Arc<str>> {
+    fn cloud_item_states(
+        &self,
+        _: &Path,
+        items: &[(Arc<str>, bool)],
+    ) -> Vec<(Arc<str>, arke_core::entry::CloudSync)> {
+        use arke_core::entry::CloudSync;
         let names: Vec<Arc<str>> = items.iter().map(|(n, _)| Arc::clone(n)).collect();
         self.provider_reads.lock().push(names.clone());
-        let uploading = self.uploading.lock();
+        let uploading = self.uploading.lock().clone();
+        let online = self.holding_online_only.lock().clone();
+        let state = |name: &Arc<str>| {
+            if uploading.contains(name) {
+                Some(CloudSync::Syncing)
+            } else {
+                online.contains(name).then_some(CloudSync::OnlineOnly)
+            }
+        };
         names
             .into_iter()
-            .filter(|n| uploading.contains(n))
+            .filter_map(|name| state(&name).map(|state| (name, state)))
             .collect()
     }
 
@@ -1967,6 +2008,10 @@ impl Shell for FakeShell {
 
     fn folder_revisit(&self, slot: u64) {
         self.folder_revisits.lock().push(slot);
+    }
+
+    fn beep(&self) {
+        self.beeps.fetch_add(1, Ordering::Relaxed);
     }
 
     fn recent_files_enabled(&self) -> bool {
@@ -2236,6 +2281,9 @@ impl gpui::Render for PaneHost {
     ) -> impl gpui::IntoElement {
         use gpui::{ParentElement as _, Styled as _};
         let title = self.title.clone();
+        let search = self
+            .view
+            .update(cx, |e, cx| e.render_sidebar_search(gpui::px(300.), window, cx));
         let row = self
             .view
             .update(cx, |e, cx| e.render_title_row(&title, window, cx));
@@ -2243,6 +2291,7 @@ impl gpui::Render for PaneHost {
             .size_full()
             .flex()
             .flex_col()
+            .child(search)
             .child(row)
             .child(gpui::div().flex_1().min_h_0().child(self.view.clone()))
     }

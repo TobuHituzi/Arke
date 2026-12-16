@@ -13,7 +13,7 @@ use super::{CloseTab, NewTab, NewWindow, NextTab, PrevTab, ReopenClosedTab, Work
 use crate::explorer::Explorer;
 use crate::settings::SettingsStore;
 
-/// Closed tabs remembered for Ctrl+Shift+T.
+/// Closed tabs remembered for Ctrl+Shift+T. Tabs closed together count as one.
 const CLOSED_TABS_MAX: usize = 20;
 
 /// A closed tab: its folder, its pane and index, and its pin.
@@ -26,6 +26,19 @@ pub(super) struct ClosedTab {
     name: Option<String>,
     /// The page the tab showed, which it comes back showing (#660).
     page: Option<ClosedPage>,
+    together: Together,
+    /// It was the tab shown.
+    shown: bool,
+}
+
+/// Whether a closed tab comes back on its own. Opening a saved workspace replaces all tabs, which
+/// come back at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Together {
+    /// On its own, or the last of those closed with it to come back.
+    Last,
+    /// With the one closed just before it.
+    WithPrevious,
 }
 
 /// A page a closed tab was showing.
@@ -171,7 +184,8 @@ impl Workspace {
         }
     }
 
-    /// "Open file location in new tab" on search results in tab `opener` (#487, #695): each of
+    /// Several selected folders opened in tabs from tab `opener` (no names to select then), or
+    /// "Open file location in new tab" on search results there (#487, #695): each of
     /// `folders` opens in a tab after the opener (in the order given, a folder some tab already
     /// shows comes forward instead, as with any new tab), with its names selected. The first
     /// folder's tab ends up in front. The folder the results were searched in (`source` shows it
@@ -493,47 +507,115 @@ impl Workspace {
 
     /// Records a tab about to close, for Ctrl+Shift+T.
     pub(super) fn remember_closed(&mut self, side: usize, ix: usize, cx: &App) {
-        let Some(tab) = self.panes[side].tabs.get(ix) else {
-            return;
-        };
+        if let Some(closed) = self.closed_tab(side, ix, cx) {
+            self.push_closed(closed);
+        }
+    }
+
+    /// Tab `(side, ix)` as Ctrl+Shift+T reopens it.
+    fn closed_tab(&self, side: usize, ix: usize, cx: &App) -> Option<ClosedTab> {
+        let tab = self.panes[side].tabs.get(ix)?;
         let Some(path) = tab.view.read(cx).display_path().map(Path::to_path_buf) else {
-            return;
+            return None;
         };
         let page = match self.tab_page(side, ix) {
             Some(crate::settings::SessionPage::Settings) => Some(ClosedPage::Settings),
             Some(crate::settings::SessionPage::Recycle) => Some(ClosedPage::Recycle),
             None => self.tab_has_home(side, ix).then_some(ClosedPage::Home),
         };
-        if self.closed.len() >= CLOSED_TABS_MAX {
-            self.closed.remove(0);
-        }
-        self.closed.push(ClosedTab {
+        Some(ClosedTab {
             page,
             side,
             pinned: tab.pinned,
             name: tab.name.clone().filter(|_| tab.pinned),
             path,
             at: ix,
-        });
+            together: Together::Last,
+            shown: side == self.focused && ix == self.panes[side].active,
+        })
     }
 
-    /// Reopens the most recently closed tab in its old pane at its old index.
+    /// Adds a closed tab as the newest, letting the oldest go past [`CLOSED_TABS_MAX`], with the
+    /// ones closed together with it.
+    fn push_closed(&mut self, closed: ClosedTab) {
+        let last = |c: &ClosedTab| c.together == Together::Last;
+        let sets = self.closed.iter().filter(|c| last(c)).count();
+        if last(&closed) && sets >= CLOSED_TABS_MAX {
+            let rest = self.closed.iter().skip(1);
+            let oldest = 1 + rest.take_while(|c| !last(c)).count();
+            self.closed.drain(..oldest);
+        }
+        self.closed.push(closed);
+    }
+
+    /// Closes the tabs `ids`, replaced by others: one Ctrl+Shift+T brings them all back. The
+    /// caller says which tab is shown then.
+    pub(super) fn close_replaced(&mut self, ids: &[u64], cx: &App) {
+        let mut together = Together::Last;
+        // From the back, so indices stay valid; the first closed is restored last.
+        for side in 0..2 {
+            for ix in (0..self.panes[side].tabs.len()).rev() {
+                if !ids.contains(&self.panes[side].tabs[ix].id) {
+                    continue;
+                }
+                if let Some(closed) = self.closed_tab(side, ix, cx) {
+                    self.push_closed(ClosedTab { together, ..closed });
+                    together = Together::WithPrevious;
+                }
+                self.panes[side].tabs.remove(ix);
+            }
+        }
+    }
+
+    /// Ctrl+Shift+T: reopens the most recently closed tab, or the ones closed together with it,
+    /// with the one of them that was shown in front.
     pub(super) fn reopen_closed_tab(
         &mut self,
         _: &ReopenClosedTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(closed) = self.closed.pop() else {
-            return;
-        };
+        let mut shown = None;
+        while let Some(closed) = self.closed.pop() {
+            let (together, was_shown) = (closed.together, closed.shown);
+            let reopened = self.reopen(closed, window, cx);
+            if was_shown {
+                shown = reopened;
+            }
+            if together == Together::Last {
+                break;
+            }
+        }
+        if let Some((side, ix)) = shown.and_then(|id| self.find_tab(id))
+            && (side, ix) != (self.focused, self.active_ix())
+        {
+            self.activate_in(side, ix, window, cx);
+        }
+    }
+
+    /// Reopens `closed` at its old index, with both panes if it was split, and shows it.
+    /// Returns the reopened (or already open) tab's id.
+    fn reopen(
+        &mut self,
+        closed: ClosedTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
+        // Settings and the Recycle Bin exist once: when one is open in another tab, that tab
+        // comes forward instead of a second copy.
         let existing = match closed.page {
             Some(ClosedPage::Settings) => self.pages.settings.as_ref().map(|p| p.owner.clone()),
             Some(ClosedPage::Recycle) => self.pages.recycle.as_ref().map(|p| p.owner.clone()),
             _ => None,
         };
-        if self.go_to_page(existing.as_ref(), window, cx) {
-            return;
+        if let Some(owner) = existing.as_ref() {
+            let id = self
+                .tab_of(owner)
+                .and_then(|(side, ix)| self.panes[side].tabs.get(ix))
+                .map(|t| t.id);
+            if self.go_to_page(Some(owner), window, cx) {
+                return id;
+            }
         }
         let side = closed.side.min(1);
         let mut at = self.insert_tab(side, closed.path, closed.at, true, window, cx);
@@ -560,6 +642,7 @@ impl Workspace {
             }
             None => {}
         }
+        self.panes[side].tabs.get(at).map(|t| t.id)
     }
 
     /// Tab context menu "Duplicate": opens a tab on the same folder next to it in the focused pane.
@@ -861,7 +944,8 @@ impl Workspace {
     }
 
     /// Ctrl+N: opens another window on this tab's folder. On a page (Home, Settings...) there is
-    /// no folder to show, so the new window starts where any new window does.
+    /// no folder to show, and none on a server (the menu offers no new window for one there), so
+    /// the new window starts where any new window does.
     pub(super) fn new_window(&mut self, _: &NewWindow, _: &mut Window, cx: &mut Context<Self>) {
         crate::instance::open_new_window(self.new_window_folder(cx));
     }
@@ -873,6 +957,7 @@ impl Workspace {
         self.active_view()
             .read(cx)
             .display_path()
+            .filter(|path| !arke_core::remote::is_remote(path))
             .map(Path::to_path_buf)
     }
 

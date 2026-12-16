@@ -76,7 +76,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let depth = usize::from(path.parent().is_some());
-        let items = self.folder_menu(path, sidebar::MenuFor::Tree { depth }, cx);
+        let items = self.folder_menu(path, sidebar::MenuFor::PathBar { depth }, cx);
         self.open_folder_menu(position, items, false, window, cx);
     }
 
@@ -150,9 +150,18 @@ impl Workspace {
     }
 
     /// A remote folder changed (servers send no change notifications): every pane showing it
-    /// relists.
-    pub(crate) fn reload_remote(&self, path: &Path, cx: &mut Context<Self>) {
-        let views: Vec<_> = self.all_views();
+    /// relists, but `except`: the pane that told us, which has relisted itself.
+    pub(crate) fn reload_remote(
+        &self,
+        path: &Path,
+        except: Option<&Entity<Explorer>>,
+        cx: &mut Context<Self>,
+    ) {
+        let views: Vec<_> = self
+            .all_views()
+            .into_iter()
+            .filter(|view| except != Some(view))
+            .collect();
         for view in views {
             view.update(cx, |v, cx| v.reload_if_showing(path, cx));
         }
@@ -247,7 +256,7 @@ impl Workspace {
             }
             ExplorerEvent::ToggleCompare => self.toggle_compare(cx),
             ExplorerEvent::SelectDifferences => self.select_differences(cx),
-            ExplorerEvent::RemoteChanged(path) => self.reload_remote(path, cx),
+            ExplorerEvent::RemoteChanged(path) => self.reload_remote(path, Some(source), cx),
             ExplorerEvent::FoldersChanged { dir, gone, new } => {
                 self.tree_names_changed(dir, gone, new, cx);
             }
