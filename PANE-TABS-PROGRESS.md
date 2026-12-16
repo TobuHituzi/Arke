@@ -424,5 +424,13 @@ zig-cc env (Ubuntu `zig0.15` + `libclang-common-20-dev`, the gpui `-dev` set inc
 `libfontconfig-dev`, `libgio-2.0-dev`, `libxkbcommon-x11-dev`, `.pc` prefixes and
 broken `.so` symlinks repointed, `ARKE_UNPORTED=1`) was recreated for the build —
 under the repo's `.perf-env/` this time, as this session's harness refused writes to
-`/tmp` — and deleted again after verification. GUI container check: not run (unit
-harness covers the drag-end save; see the audit note).
+`/tmp` — and deleted again after verification. GUI check done afterwards in this
+host's `gui-vnc-umi` container (display :102, xdotool; the brief's gui-vnc-levi was
+not the container on this box): dragging the divider moved it on screen at once and
+the settings file's saved ratio after release matched the on-screen layout exactly
+(0.5588); after a restart (`start_location=last_session`) the divider came back at
+the dragged position; with Home shown in the left pane the right pane stayed usable
+(clicking a file there selected it and took focus while Home stayed up).
+Screenshots `arke-perf-fix-{drag,restart,home-right}.png` are on the Samba share
+(chmod 644). Arke was closed and its container test files removed; the container
+itself was already running and was left running.
