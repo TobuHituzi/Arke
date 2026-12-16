@@ -2,6 +2,11 @@ name: windows-build
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Fork version to bake in (e.g. 0.13.2.1); defaults to Cargo.toml version + .1"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -14,7 +19,21 @@ jobs:
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: resolve version
+        id: version
+        shell: bash
+        run: |
+          version="${{ inputs.version }}"
+          if [ -z "$version" ]; then
+            base="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
+            version="${base}.1"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: build arke.exe
+        env:
+          ARKE_RELEASES_REPO: TobuHituzi/Arke
+          ARKE_CHANNEL: stable
+          ARKE_VERSION: ${{ steps.version.outputs.version }}
         run: cargo build --release --locked -p arke-app --bin arke
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
