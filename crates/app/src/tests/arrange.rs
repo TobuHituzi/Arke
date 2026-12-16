@@ -247,6 +247,8 @@ fn shift_alt_moves_a_sidebar_section_and_says_where(cx: &mut TestAppContext) {
     walk_to(cx, "section-this-pc-header");
     cx.simulate_keystrokes("alt-shift-up");
     settle(cx);
+    // (The stored order still carries "tabs" last, from the built-in order; rendering
+    // ignores it now that the tabs are always on top, so the count told is 6, not 7.)
     assert_eq!(
         current(cx).sidebar_order,
         [
@@ -260,45 +262,19 @@ fn shift_alt_moves_a_sidebar_section_and_says_where(cx: &mut TestAppContext) {
         ]
     );
     assert_eq!(cursor(cx).as_deref(), Some("section-this-pc-header"));
-    assert!(told(cx, &crate::layout::moved_text(Item::ThisPc, 3, 7)));
+    assert!(told(cx, &crate::layout::moved_text(Item::ThisPc, 3, 6)));
     assert!(bounds(cx, "this-pc-header").top() < bounds(cx, "shelf-row").top());
     // Back down: the built-in order again, nothing stored.
     cx.simulate_keystrokes("alt-shift-down");
     settle(cx);
     assert!(current(cx).sidebar_order.is_empty());
 
-    // The tabs move up past Network, which goes below them.
+    // The tabs are no longer a sidebar section (they are always on top now): there is no
+    // tabs heading to walk to, and nothing is drawn below a tabs list.
     assert!(!drawn(cx, "sidebar-places-below"));
     cx.simulate_keystrokes("escape");
     settle(cx);
-    walk_to(cx, "section-tabs-header");
-    cx.simulate_keystrokes("alt-shift-up");
-    settle(cx);
-    assert_eq!(
-        current(cx).sidebar_order,
-        [
-            "home",
-            "favorites",
-            "recycle_bin",
-            "shelf",
-            "this_pc",
-            "tabs",
-            "network"
-        ]
-    );
-    assert!(told(cx, &crate::layout::moved_text(Item::Tabs, 5, 7)));
-    assert!(drawn(cx, "sidebar-places-below"));
-    assert!(bounds(cx, "network-header").top() > bounds(cx, "tabs-header").top());
-    // Right under the tabs, with the free room below it (#1091).
-    let tabs = bounds(cx, "sidebar-tabs-frame");
-    let below = bounds(cx, "sidebar-places-below");
-    assert!(
-        below.top() - tabs.bottom() < crate::theme::s_32(),
-        "{below:?} under {tabs:?}"
-    );
-    let space = bounds(cx, "sidebar-space");
-    assert!(space.top() >= below.bottom() && space.size.height > crate::theme::s_32());
-    assert!(bounds(cx, "this-pc-header").top() < bounds(cx, "tabs-header").top());
+    assert!(!drawn(cx, "section-tabs-header"), "no tabs section in the sidebar");
 }
 
 /// "Reset sidebar sections" puts them back as built at once; the notice's Undo brings back the
@@ -307,17 +283,14 @@ fn shift_alt_moves_a_sidebar_section_and_says_where(cx: &mut TestAppContext) {
 fn a_region_resets_at_once_with_undo(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx);
     change(cx, |st| {
-        st.sidebar_order = ["home", "tabs", "favorites", "this_pc", "network"]
+        st.sidebar_order = ["home", "favorites", "this_pc", "network"]
             .map(str::to_owned)
             .to_vec();
         st.hidden_sections = vec![SidebarSection::Network];
     });
     let before = current(cx);
-    assert!(
-        drawn(cx, "sidebar-places-below"),
-        "favorites below the tabs"
-    );
-    side_menus::right_click(cx, "tab-list-end");
+    assert!(!drawn(cx, "network-header"), "Network is hidden");
+    side_menus::right_click(cx, "this-pc-header");
     pick(cx, &t!("layout.reset_sidebar"));
     let reset = current(cx);
     assert!(reset.sidebar_order.is_empty() && reset.hidden_sections.is_empty());
@@ -435,15 +408,14 @@ fn the_pane_bar_folds_with_the_users_order(cx: &mut TestAppContext) {
         if drawn(cx, "sel-delete") && drawn(cx, "sel-copy") {
             assert!(bounds(cx, "sel-delete").left() < bounds(cx, "sel-copy").left());
         }
-        // Split before Sort.
-        if drawn(cx, "sort-options") {
-            assert!(bounds(cx, "toggle-split").left() < bounds(cx, "sort-options").left());
-        }
+        // (Split before Sort used to be checked here; the split toggle now stands in the
+        // other pane's row, so the two are no longer in one row to compare.)
         // Nothing past the row's end, nothing over the path bar.
         let row = bounds(cx, "pane-row");
+        // Only the focused pane's own buttons: the other pane's row has its own ends.
         let ends: Vec<Bounds<Pixels>> = FOLD_ORDER
             .iter()
-            .chain(["sel-more", "toggle-split", "toggle-preview", "view-options"].iter())
+            .chain(["sel-more"].iter())
             .filter_map(|id| {
                 if drawn(cx, id) {
                     Some(bounds(cx, id))

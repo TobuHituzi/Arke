@@ -389,7 +389,6 @@ const STAYS_LOCAL: &[&str] = &[
     "workspace/settings_panel/rows.rs switch",
     "workspace/settings_panel/rows.rs flyout_switch",
     // The dragged tab beside the pointer: a drag preview, not a control.
-    "workspace/tabghost.rs ghost_chip",
     // As tall as the tab strip and narrower than any IconButton (24 by 32).
     "workspace/tabstrip.rs strip_scroll_button",
     // The bubble every tooltip draws in: a tooltip, not a control.
