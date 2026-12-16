@@ -148,10 +148,13 @@ pub(super) fn sub_row_with(
 }
 
 /// A text box for an external program's command line (`external.rs`), as wide as the update
-/// route's.
+/// route's — but no wider than its row: in a narrow pane column it shrinks with the row
+/// instead of running past the card.
 pub(super) fn command_field((input, focused): (&Entity<TextInput>, bool)) -> AnyElement {
     crate::components::field_frame(focused)
         .w(theme::scaled_px(240.))
+        .flex_shrink(1.)
+        .min_w(px(0.))
         .child(input.clone())
         .into_any_element()
 }

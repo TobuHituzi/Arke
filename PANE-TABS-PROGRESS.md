@@ -7,8 +7,8 @@ Base: bed81cd (v0.13.1), branch `pane-tabs`. Design canon:
 Model: `Workspace { panes: [PaneGroup; 2], focused, ratio, synced, compare }`,
 `PaneGroup { tabs: Vec<Tab>, active }`, new `Tab` = old `Pane` + id/pinned/name.
 Fixed 2 panes, always visible (stage 2). Pages render in their owning pane's column
-(stage 5 step 1); Home's layout is fitted to half width (step 2), the other pages'
-are not yet (steps 3–5).
+(stage 5 step 1); Home's and Settings' layouts are fitted to half width (steps 2–3),
+the other pages' are not yet (steps 4–5).
 Last tab in a pane: closing it replaces it with a home-folder tab in that pane;
 the window only closes when the last tab of *both* panes is closed (existing
 `LastTabAction` then applies). Sidebar vertical tabs, title-bar tabs and
@@ -211,6 +211,38 @@ after the work (per global /tmp rule); the extracted root is rebuildable from
   17 failed, 565 skipped** — the same 17 Settings/What's New failures as step 1, no new
   ones; Home is no longer among the broken layouts.
 
+### Stage 5 step 3 — Settings half-width layout (done)
+
+- The workspace tells the panel its pane column width every frame
+  (`SettingsPanel::set_available_width` from `render_settings_page`, the column less
+  the paper's right margin; the window's content width stands in before the first
+  set). Everything that assumed the full window now keys off it:
+  - the category list is icons-only below a 640px column (was: a 1040px window;
+    resting on the icons still opens their name flyout over the page);
+  - the content padding halves (32→16px) below a 560px column, as Home's does;
+  - the header search box is sized to the column (title + flexible drag area +
+    search at 45% of the column, clamped 120–600px) instead of the window title
+    row's `PathBoxSlot` place (`page_title_middle`), whose inset/width overflowed
+    a column — the shared helper stays for Recycle until step 4;
+  - the blank strip-room row under the header is gone (the column's own strip
+    sits over the page), and the external-program command fields (240px) now
+    shrink with their row instead of running past the card.
+  Dropdown lists were already placed by their button's on-screen rect, so they
+  follow the button into the column once it is drawn inside it.
+- Tests: `cargo check -p arke-app --tests` passes. Serial subsets green:
+  settings_page (17 with the new test), settings_search (10), settings_reset (5),
+  menu_customize (9), popup_menus (34), text_input_menu (22) and both
+  `reset_settings_by_keyboard` keyboard_reach tests — i.e. 15 of step 1's 17
+  failures are fixed here. Two settings_page wheel tests needed taller windows
+  (their targets sat below the fold in the taller column layout), and the
+  nav-icons test's wide case moved to a 1900px window (the breakpoint is the
+  column's width now). New test `settings_controls_fit_the_pane_column`: at
+  1200px the nav is icons and the Search switch is inside the column, at 1900px
+  the names are back and the switch is inside the wider column, the other pane
+  drawn beside Settings throughout. Full lib suite under cargo-nextest:
+  **1648 passed, 2 failed, 565 skipped** — only the two What's New card-width
+  tests remain (step 4).
+
 ## Verification (final)
 
 - `cargo check -p arke-app` and `--tests` pass; `cargo build -p arke-app` links (3m44s here,
@@ -228,10 +260,11 @@ after the work (per global /tmp rule); the extracted root is rebuildable from
 
 ## Known gaps / follow-ups
 
-- Stage 5 steps 3–5 not done: Settings/Recycle/What's New/Welcome/Workspaces
-  half-width layouts (the 17 nextest failures above), then the F6/focus ring, shared
+- Stage 5 steps 4–5 not done: Recycle/What's New/Welcome/Workspaces half-width
+  layouts (the 2 remaining nextest failures above), then the F6/focus ring, shared
   preview while a page is focused, tab drop on a page column, and the remaining page
-  test rewrites. Steps 1–2 (above) put the pages in their pane columns and fitted Home.
+  test rewrites. Steps 1–3 (above) put the pages in their pane columns and fitted
+  Home and Settings.
 - The new access-key letters (`access.copy_to_peer` = Y, `access.move_to_peer` = V) and the
   `tabs.drop_other_pane` sentence are English-chosen in every locale; localize them properly.
 - `ctx.split_on`/`ctx.split_off` strings remain for now-unreachable states.
@@ -244,4 +277,4 @@ after the work (per global /tmp rule); the extracted root is rebuildable from
   `libfontconfig-dev`, `libgio-2.0-dev` and `libxkbcommon-x11-dev`, broken `.so`
   symlinks repointed at the system runtimes, `ARKE_UNPORTED=1`) and deleted them again
   after verification, rebuildable the same way from `apt-get download`. Step 2
-  recreated and re-deleted them the same way.
+  recreated and re-deleted them the same way. Step 3 did the same.

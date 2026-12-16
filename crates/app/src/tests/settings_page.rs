@@ -59,9 +59,10 @@ fn accent_hex_field_applies_complete_codes(cx: &mut TestAppContext) {
     assert_eq!(input.update(cx, |i, _| i.text().to_string()), "#C2410C");
 }
 
-/// #772: in a narrow window the categories are icons; resting the pointer on them opens their
-/// names over the page, as the collapsed sidebar opens over the content, and moving away closes
-/// them. A pass over them opens nothing, and a wide window has its names in the list.
+/// #772: in a narrow pane column the categories are icons; resting the pointer on them opens
+/// their names over the page, as the collapsed sidebar opens over the content, and moving
+/// away closes them. A pass over them opens nothing, and a wide column has its names in
+/// the list.
 #[gpui::test]
 fn the_settings_icons_open_their_names_while_the_pointer_rests(cx: &mut TestAppContext) {
     use std::time::Duration;
@@ -104,8 +105,9 @@ fn the_settings_icons_open_their_names_while_the_pointer_rests(cx: &mut TestAppC
     cx.run_until_parked();
     assert!(!open(cx), "the pointer left");
 
-    // A wide window has the names in the list: nothing opens.
-    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(700.)));
+    // A wide pane column has the names in the list: nothing opens. (The breakpoint is
+    // the column's width now, so the window has to be this wide for the column to be.)
+    cx.simulate_resize(gpui::size(gpui::px(1900.), gpui::px(700.)));
     cx.run_until_parked();
     let nav = cx
         .debug_bounds("settings-nav")
@@ -114,6 +116,56 @@ fn the_settings_icons_open_their_names_while_the_pointer_rests(cx: &mut TestAppC
     cx.executor().advance_clock(Duration::from_millis(600));
     cx.run_until_parked();
     assert!(!open(cx), "the names are in the list");
+}
+
+/// Settings in a pane column (stage 5 step 3): at a narrow window the category list is
+/// icons and the controls stay inside the column; at a wide one the names return and
+/// the controls are inside the wider column; the other pane is drawn beside it throughout.
+#[gpui::test]
+fn settings_controls_fit_the_pane_column(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\o"));
+    cx.simulate_resize(size(px(1200.), px(900.)));
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.search"));
+    cx.run_until_parked();
+
+    // Inside the left column, and the right pane beside it.
+    let check = |cx: &mut VisualTestContext, icons: bool| {
+        let column = cx
+            .debug_bounds("tab-strip-0")
+            .expect("the left pane's strip is drawn");
+        let other = cx
+            .debug_bounds("tab-strip-1")
+            .expect("the right pane's strip is drawn beside Settings");
+        assert!(
+            other.left() >= column.right() - px(1.),
+            "the panes sit side by side: {column:?} {other:?}"
+        );
+        let nav = cx.debug_bounds("settings-nav").expect("the categories are drawn");
+        assert_eq!(
+            nav.size.width < crate::theme::scaled_px(100.),
+            icons,
+            "icons only at this column width: {nav:?}"
+        );
+        let switch = cx
+            .debug_bounds("search-skip-build")
+            .expect("the skip build folders switch is drawn");
+        assert!(
+            switch.left() >= column.left() && switch.right() <= column.right() + px(1.),
+            "the switch at {switch:?} inside the column {column:?}"
+        );
+    };
+    check(cx, true);
+
+    cx.simulate_resize(size(px(1900.), px(900.)));
+    cx.run_until_parked();
+    check(cx, false);
 }
 
 /// "Show in folder" of other programs only reaches Arke through the folder handler setting, so its
@@ -282,7 +334,9 @@ fn the_wheel_over_dimmed_settings_scrolls_the_page(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
-    cx.simulate_resize(gpui::size(px(1200.), px(500.)));
+    // Tall enough that the switch is on screen in the pane column (the page is taller
+    // there than it was across the full window).
+    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
     settings_category(cx, &t!("settings.search"));
@@ -667,8 +721,9 @@ fn the_wheel_over_the_report_scrolls_the_report_first(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
-    // Short enough that the page itself scrolls.
-    cx.simulate_resize(gpui::size(px(1200.), px(600.)));
+    // Short enough that the page itself scrolls, tall enough that the report comes
+    // into view in the pane column once the page has scrolled to it.
+    cx.simulate_resize(gpui::size(px(1200.), px(1000.)));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
     settings_category(cx, &t!("settings.about"));

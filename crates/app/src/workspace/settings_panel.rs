@@ -255,6 +255,12 @@ pub(crate) struct SettingsPanel {
     layout_undo_focus: FocusHandle,
     /// The text boxes' events, and the settings, which the page redraws for.
     _subscriptions: Vec<Subscription>,
+    /// How wide the pane column showing the page is, as the workspace last drew it: the
+    /// category list's icons-only form, the content padding and the header search box are
+    /// fitted to it (a pane dragged narrow, or a small window, squeezes neither off the
+    /// column). `None` before the workspace first draws the page, when the window width
+    /// stands in for it.
+    available_w: Option<Pixels>,
 }
 
 /// What a Browse button picks.
@@ -300,9 +306,10 @@ impl Browse {
     }
 }
 
-/// Below this window width the category list shows icons only.
+/// Below this pane-column width the category list shows icons only (before pane
+/// columns this was a window width of 1040px, the sidebar included).
 fn nav_compact_below() -> gpui::Pixels {
-    crate::theme::scaled_px(1040.)
+    crate::theme::scaled_px(640.)
 }
 fn nav_w() -> gpui::Pixels {
     crate::theme::scaled_px(208.)
@@ -702,13 +709,14 @@ impl Workspace {
 
     /// The Settings view for pane `side`'s column, or `None` when its active tab doesn't show
     /// it. The column already carries that pane's tab strip over the page, so the workspace
-    /// draws no strip of its own here any more; the panel still leaves the blank strip room
-    /// under its header until its half-width layout lands (stage 5 step 3).
+    /// draws no strip of its own here, and the panel is told the column's width so its
+    /// category list, padding and header search box fit it
+    /// (`SettingsPanel::set_available_width`).
     pub(super) fn render_settings_page(
         &self,
         side: usize,
         _window: &Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let panel = self
             .pages
@@ -717,6 +725,10 @@ impl Workspace {
             .filter(|p| self.shows_at(&p.owner, side))?
             .panel
             .clone();
+        // The width the paper inside the panel leaves its content: the column less its
+        // right margin.
+        let avail = (self.pane_width_hint(side) - theme::paper_gap()).max(px(0.));
+        panel.update(cx, |panel, cx| panel.set_available_width(avail, cx));
         Some(
             div()
                 .relative()
@@ -927,9 +939,28 @@ impl SettingsPanel {
             layout_reset_focus: stop_handle(cx),
             layout_undo_focus: stop_handle(cx),
             _subscriptions: subscriptions,
+            available_w: None,
         };
         this.sync_backdrop_thumb(cx);
         this
+    }
+
+    /// The width of the pane column the page is drawn in, as the workspace drew it last:
+    /// padding, the category list's form and the header search box are fitted to it in
+    /// `render`. Set every frame the page is shown, so dragging the divider or resizing
+    /// the window refits the page next frame. Before the first set, the window's content
+    /// width (right of the sidebar) stands in, as the page was sized before columns.
+    pub(crate) fn set_available_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        if self.available_w != Some(width) {
+            self.available_w = Some(width);
+            cx.notify();
+        }
+    }
+
+    /// The width `render` fits the page to (see [`Self::set_available_width`]).
+    fn column_w(&self, window: &Window) -> Pixels {
+        self.available_w
+            .unwrap_or_else(|| window.viewport_size().width - theme::sidebar_width())
     }
 
     /// Opens or closes the expanding card `id`.
@@ -1140,32 +1171,24 @@ impl SettingsPanel {
         true
     }
 
-    /// Room under the title row for the window's tab strip, while the tabs are on top, as tall
-    /// as the title row. The pane column's own strip now sits over the page as a whole, so this
-    /// is blank space inside the page until the half-width layout reclaims it (stage 5 step 3).
-    fn strip_room(cx: &App) -> Option<gpui::Div> {
-        Workspace::strip_own_row(cx).then(|| div().h(theme::h_bar()).flex_none())
-    }
-
-    /// Settings top bar: title and the search box between drag areas. With the tabs in the title
-    /// bar there is none: the search box is the paper's first row. The window lead and the
-    /// caption buttons are the window title row's now: the page sits in a pane column under it,
-    /// so drawing them here too duplicated them.
+    /// Settings top bar: title, a drag area and the search box, sized to the pane column
+    /// (not to the window's title row as before, whose slot would overflow a half-width
+    /// column). With the tabs in the title bar there is none: the search box is the
+    /// paper's first row. The window lead and the caption buttons are the window title
+    /// row's now: the page sits in a pane column under it, so drawing them here too
+    /// duplicated them.
     fn render_top_bar(
         &self,
         search_box: AnyElement,
         window: &Window,
-        cx: &App,
+        _cx: &App,
     ) -> impl IntoElement + use<> {
-        let middle = Workspace::page_title_middle(
-            t!("settings.title").into_owned(),
-            Icon::Settings,
-            Some(search_box),
-            ["settings-drag", "settings-drag-end"],
-            &self.workspace,
-            window,
-            cx,
-        );
+        // The title row's search box at rest in this column: its share of the column,
+        // between the folder search's usual bounds, shrinking further only when the
+        // column itself is narrower than that (the drag area gives way first).
+        let avail = self.column_w(window);
+        let search_w =
+            (avail * 0.45).clamp(crate::theme::scaled_px(120.), crate::theme::scaled_px(600.));
         div()
             .h(theme::h_bar())
             .flex_none()
@@ -1173,7 +1196,44 @@ impl SettingsPanel {
             .items_center()
             .gap(theme::s_2())
             .pr(theme::s_8())
-            .children(middle)
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(theme::s_8())
+                    .px(theme::s_8())
+                    .child(
+                        svg()
+                            .path(Icon::Settings.path())
+                            .size(theme::icon())
+                            .text_color(theme::text_muted()),
+                    )
+                    .child(
+                        div()
+                            .font_weight(theme::FW_STRONG)
+                            .child(t!("settings.title").into_owned()),
+                    ),
+            )
+            .child(
+                super::drag_area_of("settings-drag", self.workspace.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .h_full(),
+            )
+            .child(
+                div()
+                    .flex_shrink(1.)
+                    .min_w(theme::h_ctl() * 3.)
+                    .w(search_w)
+                    .child(search_box),
+            )
+            .child(
+                super::drag_area_of("settings-drag-end", self.workspace.clone())
+                    .flex_none()
+                    .w(theme::s_8())
+                    .h_full(),
+            )
     }
 
     /// The category list on the left of the paper. As icons (`compact`), resting the pointer on
@@ -1444,11 +1504,18 @@ impl Render for SettingsPanel {
         // Tabs in the title bar: no title row of the page's own (the window's has the tabs and
         // the window buttons); the search box heads the settings' own column, as wide as the
         // cards under it, and the categories run the paper's full height beside it.
+        // Padding and the category list's form for the column (see `set_available_width`).
+        let avail = self.column_w(window);
+        let pad = if avail < crate::theme::scaled_px(560.) {
+            theme::s_16()
+        } else {
+            theme::s_32()
+        };
         let (top_bar, search_row) = if tabs_in_title {
             let row = div()
                 .flex_none()
                 .w_full()
-                .px(theme::s_32())
+                .px(pad)
                 .pt(theme::s_16())
                 .flex()
                 .justify_center()
@@ -1465,13 +1532,12 @@ impl Render for SettingsPanel {
         } else {
             (Some(self.render_top_bar(search_box, window, cx)), None)
         };
-        let strip_room = Self::strip_room(cx);
         #[cfg(windows)]
         let uninstall_dialog = self.render_uninstall_dialog(cx);
         #[cfg(not(windows))]
         let uninstall_dialog: Option<AnyElement> = None;
         let reset_dialog = self.reset_dialog(cx);
-        let compact = window.viewport_size().width < nav_compact_below();
+        let compact = avail < nav_compact_below();
         // The window grew past the icons: the names are in the list again.
         if !compact {
             self.nav_flyout.open = false;
@@ -1500,7 +1566,7 @@ impl Render for SettingsPanel {
                 // Centered column with symmetric padding.
                 div()
                     .w_full()
-                    .px(theme::s_32())
+                    .px(pad)
                     .pt(theme::s_24())
                     .pb(theme::s_32())
                     .flex()
@@ -1534,7 +1600,6 @@ impl Render for SettingsPanel {
             .flex()
             .flex_col()
             .children(top_bar)
-            .children(strip_room)
             .child(
                 // Same paper surface as the file list.
                 div()
