@@ -200,11 +200,12 @@ impl Workspace {
         )
     }
 
-    /// What the integration API reads from this window: `panes` (both panes, all their tabs)
-    /// plus the compat `tabs` shim (the focused pane's tabs, each with its single pane, so
-    /// exactly one tab and one pane are `active` there as before).
+    /// What the integration API reads from this window: `panes` (both panes, all their
+    /// tabs), each tab once. The compat `tabs` shim (the focused pane's tabs, each with
+    /// its single pane, so exactly one tab and one pane are `active` there as before) is
+    /// synthesized from `panes[focused]` when the state is built (`api::window_state`).
     fn api_input<'a>(&'a self, cx: &'a App) -> crate::api::WindowInput<'a> {
-        use crate::api::{Page, PaneGroupInput, PaneInput, TabInput, WindowInput};
+        use crate::api::{Page, PaneGroupInput, PaneInput, WindowInput};
         use crate::assets::Icon;
         let pane_input = |tab: &'a super::Tab| PaneInput {
             explorer: tab.view.read(cx),
@@ -217,14 +218,6 @@ impl Workspace {
                 }),
         };
         WindowInput {
-            tabs: self.panes[self.focused]
-                .tabs
-                .iter()
-                .map(|tab| TabInput {
-                    active_pane: 0,
-                    panes: vec![pane_input(tab)],
-                })
-                .collect(),
             panes: self
                 .panes
                 .iter()

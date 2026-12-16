@@ -448,5 +448,24 @@ Behaviour (Home display in either/both panes, favorites order/clicks, API JSON) 
    `places` (still per owner_view — the `places` Arcs may differ per tab) and
    shares that list between the locations/favorites update and the favorite-icon
    sync, instead of building it again for the icons. `home_sync_favorite_images`
-   is gone. Tests: `cargo check -p arke-app --tests` passes; `tests_home_favorites`
-   8 passed (3 ignored). Finding 5 follows in its own commit.
+   is gone.
+
+5. **The integration API built/scanned the focused pane twice.** `api_input`
+   (`requests.rs:207`) now supplies only `panes` (both panes, each tab once);
+   `TabInput`/`WindowInput.tabs` are gone. `WindowKey` (`api.rs:911`) keys and
+   compares each pane once — the focused pane's keys cover the compat shim, so the
+   shim is no longer keyed/compared a second time. `window_state` (`api.rs:1119`)
+   builds each pane's `PaneState` once (selection scan included) as
+   `Arc<PaneState>` (`TabState.panes`/`PaneGroupState.tabs`, `api.rs:772`) and
+   synthesizes the `tabs` shim from `panes[focused]` sharing those Arcs, so the
+   focused pane is neither rescanned nor stored twice. The `state` JSON — `tabs`
+   shim included — is unchanged (same values, same active flags).
+   `state_lists_the_focused_panes_tabs` now also asserts the shim's pane content
+   equals `panes[focused]`'s tab by tab and that the states are the same Arcs.
+
+Tests: `cargo check -p arke-app --tests` and `cargo build -p arke-app` pass;
+`tests_home_favorites` 8 passed (3 ignored), `integration_api` green including the
+extended shim test. The zig-cc env was recreated under the repo's `.perf-env/`
+(zig 0.15.1 tarball + extracted `-dev`/runtime packages, `ARKE_UNPORTED=1`) and
+deleted again after verification. GUI check skipped (the brief's window left no
+room for it); Home-in-both-panes behaviour is covered by the tests above.

@@ -171,6 +171,26 @@ fn state_lists_the_focused_panes_tabs(cx: &mut TestAppContext) {
         json!({ "kind": "folder", "path": r"E:\backup" })
     );
     assert_eq!(right_tabs[0]["selection"], json!([]));
+
+    // The compat shim is the focused pane, content for content (its per-pane `active`
+    // differs by design: the shim's single pane is always the active one).
+    for (shim, pane) in tabs
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(left_tabs.as_array().unwrap())
+    {
+        assert_eq!(shim["panes"][0]["location"], pane["location"]);
+        assert_eq!(shim["panes"][0]["selection"], pane["selection"]);
+    }
+    // And it shares the very pane states, built once, rather than copies of them.
+    let direct = ws.update(cx, |ws, cx| ws.api_state_for_test(cx));
+    let focused = &direct.panes[direct.focused_pane];
+    assert_eq!(direct.tabs.len(), focused.tabs.len());
+    for (tab, pane) in direct.tabs.iter().zip(&focused.tabs) {
+        assert_eq!(tab.panes.len(), 1);
+        assert!(Arc::ptr_eq(&tab.panes[0], pane));
+    }
 }
 
 #[gpui::test]
