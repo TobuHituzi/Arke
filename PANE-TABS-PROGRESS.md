@@ -134,3 +134,30 @@ after the work (per global /tmp rule); the extracted root is rebuildable from
   so existing tools don't break. The publish key covers both panes, so a change in the
   unfocused pane republishes too. `open` still acts in the focused pane.
   `docs/integration.md` updated.
+
+## Verification (final)
+
+- `cargo check -p arke-app` and `--tests` pass; `cargo build -p arke-app` links (3m44s here,
+  through the zig-cc shim; ignore the linker-optimization warning from gpui-pre's build script).
+- Full lib suite under cargo-nextest (`nextest run -p arke-app --lib --no-fail-fast`, the
+  repo's runner, one process per test): **1647 passed, 565 skipped** (Windows-only ignores on
+  this Linux box), 1 slow timeout that passes alone in ~56s
+  (`tests::keyboard_reach::sort_flyout_by_keyboard`; given a longer override in
+  `.config/nextest.toml`). The Windows-only tests (`written with Windows paths`) were updated
+  by reading and compile-checked, but only a Windows run can execute them.
+- No files under `crates/core` or `crates/platform` were touched. Explorer changes are limited
+  to `PaneInfo` semantics (both panes always split) and debug selectors becoming
+  focused-pane-only where both panes draw the same control, so tests keep reading the focused
+  pane's elements as before.
+
+## Known gaps / follow-ups
+
+- Stage 5 (pages inside one pane column) not done, per the brief's prototype scope: pages
+  still take the whole window.
+- The new access-key letters (`access.copy_to_peer` = Y, `access.move_to_peer` = V) and the
+  `tabs.drop_other_pane` sentence are English-chosen in every locale; localize them properly.
+- `ctx.split_on`/`ctx.split_off` strings remain for now-unreachable states.
+- Tear-off could return later on the single-tab `MovedTab` shape kept in `tabmove.rs`.
+- The zig-cc shim, extracted `-dev` packages and helper scripts used to build on this Linux
+  box lived under `/tmp/opencode` and are deleted after this work; `cargo-nextest` was
+  installed to `~/.cargo/bin` (the repo's documented test runner) and left there.
