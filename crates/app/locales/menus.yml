@@ -2154,8 +2154,9 @@ access.copy:
   th: "C"
 # "Copy to other pane" / "Move to other pane" (Alt+C / Alt+M): letters of their labels that the
 # neighboring rows (Copy, Paste, Properties) leave free in English; other languages take the
-# same letter until localized. Japanese checked 2026-12-16: Y/V are free in the file menu
-# (Copy=C, Paste=P, Properties=R, Copy path=A), so ja keeps Y/V.
+# same letter until localized. Japanese checked 2026-12-16 against the file-menu variants in
+# explorer/menu/access.rs: Y is free there, but V is copy_rel's in the tree file menus, so ja
+# move takes Z (only J/Z were unused in ja in those menus).
 access.copy_to_peer:
   en: "Y"
   zh-TW: "Y"
@@ -2172,7 +2173,7 @@ access.move_to_peer:
   en: "V"
   zh-TW: "V"
   zh-CN: "V"
-  ja: "V"
+  ja: "Z"
   de: "V"
   es: "V"
   pt-BR: "V"
