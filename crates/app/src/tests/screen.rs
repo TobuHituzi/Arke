@@ -276,15 +276,19 @@ fn the_screen_reads_and_presses_the_window(cx: &mut gpui::TestAppContext) {
     connect(cx);
 
     let screen = Screen::read(cx);
-    assert_eq!(screen.with_role("ListBoxOption").count(), 3, "the rows");
+    assert_eq!(screen.with_role("ListBoxOption").count(), 6, "the rows, in both panes");
     let list = screen
         .with_role("ListBox")
         .find(|l| l.descendants().iter().any(|n| n.role() == "ListBoxOption"))
         .expect("the rows are in a list");
     assert!(!list.label().is_empty(), "the list is named");
 
-    click(cx, "Split into two panes");
-    assert_eq!(ws.update(cx, |ws, cx| all_pane_paths(ws, cx))[0].len(), 2);
+    click(cx, &t!("ctx.close_other_tab"));
+    assert_ne!(
+        ws.update(cx, |ws, cx| all_pane_paths(ws, cx))[1],
+        [PathBuf::from(r"C:\w")],
+        "the other pane's tab closed by Click"
+    );
 
     expand(cx, "View options");
     assert_eq!(

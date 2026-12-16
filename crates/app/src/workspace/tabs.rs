@@ -393,13 +393,40 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_tab_in_inner(side, ix, true, window, cx);
+    }
+
+    /// [`Self::close_tab_in`]; `allow_window_close`: whether closing both panes' last tabs
+    /// may close the window. The split toggle uses `false`: it must never take the window
+    /// with it, whichever pane is focused.
+    pub(crate) fn close_tab_keep_window(
+        &mut self,
+        side: usize,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_tab_in_inner(side, ix, false, window, cx);
+    }
+
+    fn close_tab_in_inner(
+        &mut self,
+        side: usize,
+        ix: usize,
+        allow_window_close: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if ix >= self.panes[side].tabs.len() {
             return;
         }
         if self.panes[side].tabs.len() == 1 {
             // Only a close in the focused pane can be the window's last tab: closing the other
             // pane's only tab (its close button, the split toggle) just puts a home tab there.
-            if self.panes[1 - side].tabs.len() == 1 && side == self.focused {
+            if allow_window_close
+                && self.panes[1 - side].tabs.len() == 1
+                && side == self.focused
+            {
                 if SettingsStore::global(cx).read(cx).settings.last_tab
                     == crate::settings::LastTabAction::Home
                 {

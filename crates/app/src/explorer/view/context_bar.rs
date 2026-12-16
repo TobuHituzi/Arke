@@ -1150,8 +1150,9 @@ fn split_button(
     split: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    // Both panes always exist now: pressed in one pane, it closes the other pane's tab.
     let label = if split {
-        t!("ctx.split_off")
+        t!("ctx.close_other_tab")
     } else {
         t!("ctx.split_on")
     };

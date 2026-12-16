@@ -63,7 +63,7 @@ impl Workspace {
     ) {
         let other = 1 - from_side.min(1);
         let ix = self.panes[other].active;
-        self.close_tab_in(other, ix, window, cx);
+        self.close_tab_keep_window(other, ix, window, cx);
     }
 
     /// Moves tab `(from_side, from_ix)` into pane `to_side` at `to_ix` (clamped to its side of

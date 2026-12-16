@@ -187,6 +187,18 @@ ctx.split_off:
   fr: "Revenir à un seul volet"
   ko: "창 1개로 되돌리기"
   th: "กลับเป็นบานหน้าต่างเดียว"
+ctx.close_other_tab:
+  en: Close other pane's tab
+  zh-TW: 關閉另一個窗格的分頁
+  zh-CN: 关闭另一个窗格的标签页
+  de: Registerkarte des anderen Bereichs schließen
+  es: Cerrar la pestaña del otro panel
+  pt-BR: Fechar a guia do outro painel
+  ja: もう一方のペインのタブを閉じる
+  ru: "Закрыть вкладку другой панели"
+  fr: "Fermer l'onglet de l'autre volet"
+  ko: 다른 창의 탭 닫기
+  th: ปิดแท็บของบานหน้าต่างอื่น
 menu.set_background:
   en: Set as Arke background
   zh-TW: "設為 Arke 背景"
