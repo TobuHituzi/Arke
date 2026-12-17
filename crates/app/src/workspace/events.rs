@@ -237,6 +237,7 @@ impl Workspace {
             ExplorerEvent::OpenHome => self.open_home(false, window, cx),
             ExplorerEvent::UpToHome(drive) => self.open_home_from_drive(drive, window, cx),
             ExplorerEvent::PathFromHome(path) => self.path_from_home(source, path, window, cx),
+            ExplorerEvent::PathTyped(path) => self.path_typed(source, path.clone(), window, cx),
             ExplorerEvent::Navigated {
                 path,
                 stepped,

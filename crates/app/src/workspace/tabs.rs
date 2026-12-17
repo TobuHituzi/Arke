@@ -143,7 +143,7 @@ impl Workspace {
     }
 
     /// The tab in pane `side` showing `path`, with no page over it, subject to one-tab-per-folder.
-    fn tab_showing_in(&self, side: usize, path: &Path, cx: &App) -> Option<usize> {
+    pub(super) fn tab_showing_in(&self, side: usize, path: &Path, cx: &App) -> Option<usize> {
         let tabs = self.panes[side].tabs.iter().enumerate().map(|(ix, tab)| {
             let path = (self.page_title(tab.view.entity_id()).is_none())
                 .then(|| tab.view.read(cx).display_path().map(std::path::Path::to_path_buf))
@@ -211,17 +211,17 @@ impl Workspace {
                 continue;
             }
             self.open_child_tab(opener, dir.clone(), false, window, cx);
-            if let Some((side, ix)) = self.tab_showing(dir, cx) {
-                let view = self.panes[side].tabs[ix].view.clone();
+            if let Some(ix) = self.tab_showing_in(opener.0, dir, cx) {
+                let view = self.panes[opener.0].tabs[ix].view.clone();
                 view.update(cx, |explorer, cx| {
                     explorer.select_in_folder(dir, names.clone(), cx);
                 });
             }
         }
         if let Some((dir, _)) = folders.first()
-            && let Some((side, ix)) = self.tab_showing(dir, cx)
+            && let Some(ix) = self.tab_showing_in(opener.0, dir, cx)
         {
-            self.activate_in(side, ix, window, cx);
+            self.activate_in(opener.0, ix, window, cx);
         }
     }
 
@@ -264,21 +264,6 @@ impl Workspace {
     pub(super) fn one_tab_per_folder(cx: &App) -> bool {
         cx.try_global::<crate::settings::GlobalSettings>()
             .is_some_and(|g| g.0.read(cx).settings.one_tab_per_folder)
-    }
-
-    /// The tab showing `path`, with no page over it.
-    pub(crate) fn tab_showing(&self, path: &Path, cx: &App) -> Option<(usize, usize)> {
-        self.panes.iter().enumerate().find_map(|(side, group)| {
-            group.tabs.iter().enumerate().find_map(|(ix, tab)| {
-                (self.page_title(tab.view.entity_id()).is_none()
-                    && tab
-                        .view
-                        .read(cx)
-                        .display_path()
-                        .is_some_and(|p| crate::explorer::same_folder(p, path)))
-                .then_some((side, ix))
-            })
-        })
     }
 
     /// [`Self::open_tab`], returning where the tab went in pane `side`: new tabs never go among
@@ -1021,6 +1006,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(ix) = self
+            .tab_showing_in(self.focused, &path, cx)
+            .filter(|&ix| ix != self.active_ix())
+        {
+            self.activate_in(self.focused, ix, window, cx);
+            return;
+        }
         if self.active_pinned_elsewhere(&path, cx) {
             self.open_child_tab((self.focused, self.active_ix()), path, true, window, cx);
             return;
@@ -1029,6 +1021,22 @@ impl Workspace {
         let view = self.active_view().clone();
         view.update(cx, |e, cx| e.navigate(path, NavKind::New, cx));
         self.focus_active(window, cx);
+    }
+
+    /// A folder typed or picked in the path bar of a folder tab: opens in that tab, or with one
+    /// tab per folder on, switches to a tab in the same pane already showing it.
+    pub(super) fn path_typed(
+        &mut self,
+        source: &Entity<Explorer>,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.locate(source) == Some((self.focused, self.active_ix())) {
+            self.navigate_active(path, window, cx);
+        } else {
+            source.update(cx, |e, cx| e.navigate(path, NavKind::New, cx));
+        }
     }
 
     /// The focused pane's active tab is pinned and `path` isn't its folder (a pinned tab whose

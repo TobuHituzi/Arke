@@ -36,6 +36,13 @@ impl Workspace {
     ) {
         let other = 1 - from_side.min(1);
         let view = self.panes[other].active_view().clone();
+        if let Some(ix) = self
+            .tab_showing_in(other, &path, cx)
+            .filter(|&ix| ix != self.panes[other].active)
+        {
+            self.activate_in(other, ix, window, cx);
+            return;
+        }
         let stays = {
             let tab = self.panes[other].active_tab();
             tab.pinned
@@ -48,7 +55,7 @@ impl Workspace {
         let covered = self.page_title(view.entity_id()).is_some();
         if stays || covered {
             let at = self.panes[other].active + 1;
-            self.open_tab_in(other, path, at, true, window, cx);
+            self.open_folder_tab_in(other, path, at, true, window, cx);
             return;
         }
         self.split_cue.0 = Some(view.entity_id());

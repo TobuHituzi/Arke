@@ -2923,6 +2923,86 @@ fn opening_a_folder_already_in_a_tab_switches_to_it(cx: &mut TestAppContext) {
     assert_eq!(tab_count(&ws, cx), 4);
 }
 
+/// A plain sidebar click (a favorite here) on a folder already shown by another tab in the same
+/// pane switches to that tab when one tab per folder is on; with the setting off it navigates the
+/// active tab, leaving the duplicate as before.
+#[gpui::test]
+fn a_sidebar_click_activates_a_folder_already_open_in_the_same_pane(cx: &mut TestAppContext) {
+    let (a, b) = if cfg!(windows) {
+        (r"C:\a", r"C:\b")
+    } else {
+        ("/a", "/b")
+    };
+    let fs = FakeFs::new();
+    fs.insert_many(a, 1);
+    fs.insert_many(b, 1);
+    let (ws, cx) = setup_workspace(cx, fs, a);
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(a));
+    open_tabs(&ws, cx, &[b]);
+    favorite_tiles(cx, &[b]);
+
+    // Back on a, a plain click on b's favorite comes to b's tab instead of loading b into a.
+    ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
+    click_tile(cx, "b", gpui::Modifiers::none());
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert_eq!(tab_paths(ws, cx), [Some(p(a)), Some(p(b))]);
+        assert_eq!(ws.active_ix(), 1, "b's tab comes forward");
+    });
+
+    // With the setting off, the click navigates a in place: a duplicate of b, as before.
+    change(cx, |s| s.one_tab_per_folder = false);
+    ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
+    cx.run_until_parked();
+    click_tile(cx, "b", gpui::Modifiers::none());
+    wait_until(cx, &first, "b in a's tab", loaded(b));
+    ws.update(cx, |ws, cx| {
+        assert_eq!(tab_paths(ws, cx), [Some(p(b)), Some(p(b))]);
+        assert_eq!(ws.active_ix(), 0);
+    });
+}
+
+/// A folder typed in the path bar of a folder tab switches to a tab in the same pane already
+/// showing it when one tab per folder is on; with the setting off it navigates in place.
+#[gpui::test]
+fn the_path_bar_activates_a_folder_already_open_in_the_same_pane(cx: &mut TestAppContext) {
+    let (a, b) = if cfg!(windows) {
+        (r"C:\a", r"C:\b")
+    } else {
+        ("/a", "/b")
+    };
+    let fs = FakeFs::new();
+    fs.insert_many(a, 1);
+    fs.insert_many(b, 1);
+    let (ws, cx) = setup_workspace(cx, fs, a);
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(a));
+    open_tabs(&ws, cx, &[b]);
+
+    ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
+    cx.simulate_keystrokes("ctrl-l");
+    cx.simulate_input(b);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert_eq!(tab_paths(ws, cx), [Some(p(a)), Some(p(b))]);
+        assert_eq!(ws.active_ix(), 1, "b's tab comes forward");
+    });
+
+    change(cx, |s| s.one_tab_per_folder = false);
+    ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-l");
+    cx.simulate_input(b);
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &first, "b in a's tab", loaded(b));
+    ws.update(cx, |ws, cx| {
+        assert_eq!(tab_paths(ws, cx), [Some(p(b)), Some(p(b))]);
+        assert_eq!(ws.active_ix(), 0);
+    });
+}
+
 /// "Reopen closed tab" is always in a tab's menu and in the window menu, so it is found before it
 /// is needed (#668): with nothing closed it does nothing, then it brings the closed tab back.
 #[gpui::test]

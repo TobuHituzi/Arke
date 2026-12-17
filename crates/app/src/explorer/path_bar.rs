@@ -613,7 +613,7 @@ impl Explorer {
         if self.path_bar.on_home() {
             cx.emit(ExplorerEvent::PathFromHome(target));
         } else {
-            self.navigate(target, NavKind::New, cx);
+            cx.emit(ExplorerEvent::PathTyped(target));
         }
     }
 

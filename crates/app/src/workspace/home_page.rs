@@ -480,17 +480,10 @@ impl Workspace {
         if self.active_pinned_elsewhere(&folder, cx) {
             self.open_child_tab((self.focused, self.active_ix()), folder.clone(), true, window, cx);
         } else {
-            let own_tab = self
-                .home_at(self.focused)
-                .is_some_and(|p| p.owner.own_tab());
             let Some(view) = self
-                .tab_showing(&folder, cx)
-                .filter(|&found| {
-                    own_tab
-                        && found != (self.focused, self.active_ix())
-                        && Self::one_tab_per_folder(cx)
-                })
-                .map(|(side, ix)| self.panes[side].tabs[ix].view.clone())
+                .tab_showing_in(self.focused, &folder, cx)
+                .filter(|&ix| ix != self.active_ix())
+                .map(|ix| self.panes[self.focused].tabs[ix].view.clone())
             else {
                 return false;
             };

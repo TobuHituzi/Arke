@@ -35,8 +35,8 @@ impl Workspace {
         use arke_core::takeover::Target;
         match target {
             Target::Folder(path) => {
-                if let Some((side, ix)) = self.tab_showing(&path, cx) {
-                    self.activate_in(side, ix, window, cx);
+                if let Some(ix) = self.tab_showing_in(self.focused, &path, cx) {
+                    self.activate_in(self.focused, ix, window, cx);
                     self.active_view()
                         .update(cx, |e, cx| e.select_in_folder(&path, select, cx));
                 } else {

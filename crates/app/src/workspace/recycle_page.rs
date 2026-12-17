@@ -175,11 +175,20 @@ impl Workspace {
                 cx.notify();
             }
             RecycleEvent::OpenFolder(path) => {
-                self.close_recycle(window, cx);
                 let path = path.clone();
-                self.active_view().update(cx, |explorer, cx| {
-                    explorer.navigate(path, arke_core::NavKind::New, cx);
-                });
+                let existing = self
+                    .tab_showing_in(self.focused, &path, cx)
+                    .map(|ix| self.panes[self.focused].tabs[ix].view.clone());
+                self.close_recycle(window, cx);
+                if let Some(view) = existing
+                    && let Some((side, ix)) = self.locate(&view)
+                {
+                    self.activate_in(side, ix, window, cx);
+                } else {
+                    self.active_view().update(cx, |explorer, cx| {
+                        explorer.navigate(path, arke_core::NavKind::New, cx);
+                    });
+                }
             }
         }
     }
