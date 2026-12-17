@@ -193,7 +193,13 @@ impl WhatsNewPage {
         // every list starts folded, the newest with how many changes of each kind it has.
         let expanded = sections
             .first()
-            .filter(|s| s.highlights.is_empty() && matches!(mode, Mode::Available(_)))
+            .filter(|s| {
+                s.highlights.is_empty()
+                    && (matches!(mode, Mode::Available(_))
+                        // A fork update opens the page to be read, not folded.
+                        || (matches!(mode, Mode::Updated { .. })
+                            && whats_new::is_fork_version(&version)))
+            })
             .map(|_| 0)
             .into_iter()
             .collect();
@@ -953,11 +959,7 @@ impl Render for WhatsNewPage {
         .size_full();
         let (title, subtitle) = self.heading();
         let sections = self.sections_shown(cx);
-        let changelog = format!(
-            "{}/blob/main/{}",
-            build_info::SOURCE_URL,
-            whats_new::changelog_file(whats_new::notes_lang())
-        );
+        let changelog = whats_new::changelog_url();
         // Tab brings the control it moves to into view in this page's scroll.
         crate::keynav::set_view(Some(self.scroll.clone()));
         div()
@@ -1257,6 +1259,7 @@ impl Workspace {
         let how = whats_new::show_as(
             whats_new::highlights_since(seen.as_deref(), &version),
             previewed.as_deref() == Some(version.as_str()),
+            whats_new::is_fork_version(&version),
         );
         // After this frame, so the restored tabs are in place first.
         cx.defer_in(window, move |this, window, cx| {

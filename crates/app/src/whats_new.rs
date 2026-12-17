@@ -13,6 +13,11 @@
 //! first install, not for nightly builds (they come daily) or dev builds, and not when Settings ›
 //! About turns it off. The page is in `workspace/whats_new_page.rs`.
 //!
+//! Fork builds carry a fourth version component (`0.13.2.1`): they compare after their upstream
+//! base and before the next upstream release, their notes are the fork sections at the top of
+//! `CHANGELOG.md`, and an update to one always opens the page itself (not only the notice), so
+//! what the fork changed is seen on the first run after updating, however it was installed.
+//!
 //! A version's highlights are cards at the top of the page, each with a picture: a WebP for
 //! the light theme and one for the dark, built into the exe for the last version that has
 //! highlights (`build.rs`, [`media`]).
@@ -226,14 +231,54 @@ pub(crate) fn changelog_file(lang: &str) -> &'static str {
     notes::changelog_file(lang)
 }
 
+/// Where the page's changelog link goes: this build's releases (the fork's, for a fork build),
+/// or the upstream changelog when the build has no release source of its own.
+pub(crate) fn changelog_url() -> String {
+    changelog_url_for(build_info::RELEASES_REPO, notes_lang())
+}
+
+fn changelog_url_for(releases_repo: &str, lang: &str) -> String {
+    if releases_repo.is_empty() {
+        format!(
+            "{}/blob/main/{}",
+            build_info::SOURCE_URL,
+            changelog_file(lang)
+        )
+    } else {
+        format!("https://github.com/{releases_repo}/releases")
+    }
+}
+
 /// Text of a block without Markdown markup.
 pub(crate) fn plain(text: &str) -> String {
     notes::plain(text)
 }
 
-/// Orders versions: by number, and a prerelease before its stable release.
-fn key(version: &str) -> Option<((u64, u64, u64), bool)> {
-    notes::triple(version)
+/// Orders versions: by number (a fork build's fourth component included, `0.13.2.1` after
+/// `0.13.2` and before `0.13.3`), and a prerelease before its stable release.
+fn key(version: &str) -> Option<((u64, u64, u64, u64), bool)> {
+    let (base, pre) = match version.split_once('-') {
+        Some((b, _)) => (b, true),
+        None => (version, false),
+    };
+    let mut parts = base.trim().split('.').map(|p| p.parse::<u64>().ok());
+    let first_three = (parts.next()??, parts.next()??, parts.next()??);
+    let fourth = match parts.next() {
+        None => 0,
+        Some(Some(n)) => n,
+        Some(None) => return None,
+    };
+    parts
+        .next()
+        .is_none()
+        .then_some(((first_three.0, first_three.1, first_three.2, fourth), !pre))
+}
+
+/// Whether `version` is a fork build's (`0.13.2.1`: four numeric components).
+pub(crate) fn is_fork_version(version: &str) -> bool {
+    let base = version.split('-').next().unwrap_or(version);
+    let parts: Vec<&str> = base.trim().split('.').collect();
+    parts.len() == 4 && parts.iter().all(|p| p.parse::<u64>().is_ok())
 }
 
 /// Released versions after `seen` up to `current`, newest first. Without `seen` (the version
@@ -273,10 +318,11 @@ pub(crate) enum Startup {
 }
 
 /// How to show an update [`on_startup`] says to show: the page itself when it brings
-/// highlights ([`highlights_since`]), unless its page was `previewed` (read from the update's
-/// notice before restarting into it); otherwise a notice that opens it.
-pub(crate) const fn show_as(highlights: bool, previewed: bool) -> Startup {
-    if highlights && !previewed {
+/// highlights ([`highlights_since`]) or is a fork build ([`is_fork_version`], whose changes are
+/// the point of the update), unless its page was `previewed` (read from the update's notice
+/// before restarting into it); otherwise a notice that opens it.
+pub(crate) const fn show_as(highlights: bool, previewed: bool, fork: bool) -> Startup {
+    if (highlights || fork) && !previewed {
         Startup::Show
     } else {
         Startup::Notice
@@ -424,6 +470,20 @@ mod tests {
             versions(&since(&all, Some("0.3.0"), "0.5.0-rc.1")),
             ["0.4.0"]
         );
+        // Fork builds: a fourth component after its upstream base, before the next release.
+        let fork = [rel("0.3.0.2"), rel("0.3.0.1"), rel("0.3.0"), rel("0.2.0")];
+        assert_eq!(
+            versions(&since(&fork, Some("0.3.0.1"), "0.3.0.2")),
+            ["0.3.0.2"]
+        );
+        assert_eq!(
+            versions(&since(&fork, Some("0.2.0"), "0.3.0.1")),
+            ["0.3.0.1", "0.3.0"]
+        );
+        assert_eq!(
+            versions(&since(&fork, Some("0.3.0.2"), "0.3.0.2")),
+            Vec::<&str>::new()
+        );
     }
 
     #[test]
@@ -477,6 +537,22 @@ mod tests {
             Nothing,
             "dev build"
         );
+        // Fork builds show once after updating, and going back to the upstream base or an
+        // older fork build is a downgrade.
+        assert_eq!(
+            on_startup(Some("0.3.0.1"), false, "0.3.0.2", stable, true),
+            Show
+        );
+        assert_eq!(
+            on_startup(Some("0.3.0.1"), false, "0.3.0", stable, true),
+            Record,
+            "back to the upstream base"
+        );
+        assert_eq!(
+            on_startup(None, true, "0.3.0.1", stable, true),
+            Record,
+            "first install of a fork build"
+        );
     }
 
     #[test]
@@ -499,14 +575,36 @@ mod tests {
 
     #[test]
     fn only_a_version_with_highlights_opens_the_page() {
-        assert_eq!(show_as(true, false), Startup::Show);
-        assert_eq!(show_as(false, false), Startup::Notice, "a fix release");
+        assert_eq!(show_as(true, false, false), Startup::Show);
         assert_eq!(
-            show_as(true, true),
+            show_as(false, false, false),
+            Startup::Notice,
+            "a fix release"
+        );
+        assert_eq!(
+            show_as(true, true, false),
             Startup::Notice,
             "already read before restarting"
         );
-        assert_eq!(show_as(false, true), Startup::Notice);
+        assert_eq!(show_as(false, true, false), Startup::Notice);
+        // A fork build opens the page itself, unless it was already read.
+        assert_eq!(show_as(false, false, true), Startup::Show, "a fork build");
+        assert_eq!(show_as(false, true, true), Startup::Notice);
+        assert!(is_fork_version("0.13.2.1"));
+        assert!(!is_fork_version("0.13.2"));
+        assert!(!is_fork_version("0.13.2-rc.1"));
+    }
+
+    #[test]
+    fn the_changelog_link_goes_to_this_builds_releases() {
+        assert_eq!(
+            changelog_url_for("TobuHituzi/Arke", "en"),
+            "https://github.com/TobuHituzi/Arke/releases"
+        );
+        assert_eq!(
+            changelog_url_for("", "en"),
+            format!("{}/blob/main/CHANGELOG.md", build_info::SOURCE_URL)
+        );
     }
 
     #[test]

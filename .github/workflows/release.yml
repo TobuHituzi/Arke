@@ -71,7 +71,16 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           cp target/release/arke.exe "dist/arke-${VERSION}.exe"
-          cat > "dist/arke-${VERSION}-notes.md" <<EOF
+          # The release notes are this version's CHANGELOG.md section (the same text What's
+          # new shows after updating); a version without one gets the generic note.
+          section=$(awk -v ver="$VERSION" '
+            $0 == "## " ver || index($0, "## " ver " (") == 1 { flag = 1; next }
+            /^## / { flag = 0 }
+            flag' CHANGELOG.md)
+          if [ -n "$(printf '%s' "$section" | tr -d '[:space:]')" ]; then
+            printf '# Arke %s\n\n%s\n' "$VERSION" "$section" > "dist/arke-${VERSION}-notes.md"
+          else
+            cat > "dist/arke-${VERSION}-notes.md" <<EOF
           # Arke ${VERSION}
 
           TobuHituzi/Arke の更新です。
@@ -81,6 +90,7 @@ jobs:
 
           詳しくはリポジトリの変更履歴をご確認ください。
           EOF
+          fi
           (cd dist && sha256sum "arke-${VERSION}.exe" > "arke-${VERSION}.exe.sha256")
       - name: sign assets
         shell: bash

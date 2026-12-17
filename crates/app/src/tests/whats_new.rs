@@ -169,6 +169,38 @@ fn opens_once_after_an_update(cx: &mut TestAppContext) {
     assert_eq!(shown_page(cx), None, "once per version");
 }
 
+/// A fork build (fourth version component) opens the page itself after updating, even
+/// without highlights, with its list already open; once per version.
+#[gpui::test]
+fn a_fork_update_opens_the_page_itself(cx: &mut TestAppContext) {
+    crate::whats_new::set_changelog_for_test(Some(
+        "# Changelog\n\n## 0.3.0.2\n\n### Fixes\n\n- A fork fix\n\n## 0.3.0.1\n\n### Fixes\n\n- An older fork fix\n\n## 0.3.0\n\n### Fixes\n\n- An upstream fix\n",
+    ));
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    change(cx, |s| s.whats_new_seen = Some("0.3.0.1".into()));
+
+    restart_as(&ws, cx, "0.3.0.2", Some(Channel::Stable), false);
+    assert_eq!(shown_page(cx), Some(t!("whats_new.title").into_owned()));
+    assert!(
+        cx.debug_bounds("updated-notice").is_none(),
+        "the page, not only the notice"
+    );
+    assert_eq!(
+        page_versions(cx),
+        Some(vec![("0.3.0.2".to_string(), true)]),
+        "only the fork version since the last run, already open"
+    );
+    assert_eq!(settings(cx).whats_new_seen.as_deref(), Some("0.3.0.2"));
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(shown_page(cx), None);
+    restart_as(&ws, cx, "0.3.0.2", Some(Channel::Stable), false);
+    assert_eq!(shown_page(cx), None, "once per version");
+}
+
 /// Skipped versions are all listed, newest first: the newest as cards, the ones before folded
 /// until clicked, as lists without cards.
 #[gpui::test]
