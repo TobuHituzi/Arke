@@ -1262,6 +1262,9 @@ impl DisplayPrefs {
 struct Press {
     /// The left press landed on an item, so the list's own handler doesn't start a marquee.
     row: bool,
+    /// The middle press landed on an item (or a header), so the list's own handler doesn't
+    /// refresh the folder: middle-clicking empty space refreshes it (fork).
+    middle_row: bool,
     /// When the last left press landed on the list's empty space, if it did.
     empty_at: Option<Instant>,
     /// The last press landed on this item's name (set by the name, read by the item's handler,

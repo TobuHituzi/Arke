@@ -1065,6 +1065,10 @@ impl Explorer {
                 // Don't start a marquee from a header.
                 this.press.row = true;
             }))
+            .on_mouse_down(gpui::MouseButton::Middle, cx.listener(|this, _: &gpui::MouseDownEvent, _, _| {
+                // Nor refresh the folder from one (fork).
+                this.press.middle_row = true;
+            }))
             // The groups' own menu: collapse or expand them all (#489), and what they follow.
             .on_mouse_down(
                 gpui::MouseButton::Right,

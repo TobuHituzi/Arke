@@ -25,7 +25,7 @@ use super::super::layout;
 use super::super::search_select::rel_entry;
 use super::super::similar::hit_at_row;
 use super::super::{
-    DragPreview, DraggedFiles, DropPlace, ErrorAction, Explorer, GoUp, Look, ViewMode,
+    DragPreview, DraggedFiles, DropPlace, ErrorAction, Explorer, GoUp, Look, Refresh, ViewMode,
 };
 use super::accept_drops_into;
 use super::cells::{
@@ -1764,6 +1764,18 @@ impl Explorer {
                 }),
             )
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_list_right_down))
+            // Middle-clicking empty space refreshes this pane's folder (fork); presses on
+            // items are handled by the row (a folder opens in a new tab).
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    if std::mem::take(&mut this.press.middle_row) {
+                        return;
+                    }
+                    window.focus(&this.list_focus, cx);
+                    this.refresh(&Refresh, window, cx);
+                }),
+            )
             // Not among search results, as in File Explorer: they come from many folders, and a
             // drop on one went to the folder that was searched.
             .when_some(
