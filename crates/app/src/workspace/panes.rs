@@ -168,7 +168,11 @@ impl Workspace {
             let info = PaneInfo {
                 split: true,
                 active: side == self.focused,
-                peer: paths[1 - side].clone(),
+                peer: if self.home_open(1 - side) {
+                    None
+                } else {
+                    paths[1 - side].clone()
+                },
                 synced: self.synced && !tab.pinned,
                 syncable: !tab.pinned,
                 comparing: self.compare.is_some(),
@@ -298,18 +302,19 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if let Some(page) = self.render_settings_page(side, window, cx) {
-            return Some(page);
+            return Some(self.over_covered_pane(side, page, cx));
         }
         if let Some(page) = self.render_recycle_page(side, window, cx) {
-            return Some(page);
+            return Some(self.over_covered_pane(side, page, cx));
         }
         if let Some(page) = self.render_home_page(side, window, cx) {
             return Some(page);
         }
         if let Some(page) = self.render_whats_new_page(side, window, cx) {
-            return Some(page);
+            return Some(self.over_covered_pane(side, page, cx));
         }
         self.render_welcome_page(side, window, cx)
+            .map(|page| self.over_covered_pane(side, page, cx))
     }
 
     /// How wide pane `side`'s column is drawn, from the last painted viewport: the content

@@ -59,7 +59,7 @@ pub(super) fn status_rows(cx: &mut VisualTestContext) -> Vec<String> {
 }
 
 /// The one pane's status row, as a screen reader reads it; `None` where none is drawn.
-fn row_text(cx: &mut VisualTestContext) -> Option<String> {
+pub(super) fn row_text(cx: &mut VisualTestContext) -> Option<String> {
     // Both panes draw a row now; these tests work in the left (focused) one, first in order.
     let rows = status_rows(cx);
     assert!(rows.len() <= 2, "one row per pane: {rows:?}");

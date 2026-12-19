@@ -25,10 +25,23 @@ pub(super) struct HomeView {
     _events: Subscription,
 }
 
+/// Whether there is a Home (`Settings::home_on`).
+pub(crate) fn home_on(cx: &App) -> bool {
+    SettingsStore::try_global(cx).is_none_or(|s| s.read(cx).settings.home_on())
+}
+
 /// The favorites as the sidebar's tiles show them (or would, shown as a list): same list and order,
 /// a name of its own first (#259), otherwise the place's (mapped drives keep their custom name) or
 /// the folder's; same icons.
+/// None while Home doesn't show them (#1551): nothing is built, nor are their icons asked for.
 fn sidebar_favorites(places: &[crate::shell::Place], cx: &mut App) -> Vec<Favorite> {
+    let shown = SettingsStore::global(cx)
+        .read(cx)
+        .settings
+        .home_shows(crate::settings::HomePart::Favorites);
+    if !shown {
+        return Vec::new();
+    }
     super::sidebar::home_favorites(places, cx)
 }
 
@@ -161,6 +174,8 @@ impl Workspace {
     ) {
         use arke_core::takeover::Target;
         match target {
+            // With nothing to select the folder may be in already (`Self::list_in_first_frame`);
+            // with something it is still on its way.
             Target::Folder(_) => {
                 self.active_view()
                     .update(cx, |explorer, _| explorer.select_on_arrival(select));
@@ -234,6 +249,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !home_on(cx) {
+            return;
+        }
         self.open_home(false, window, cx);
         if let Some(page) = self.home_at(self.focused) {
             page.view.update(cx, |home, cx| home.pick_drive(drive, cx));
@@ -255,17 +273,55 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !home_on(cx) {
+            self.open_user_folder(new_tab, window, cx);
+            return;
+        }
+        // Home in another tab is gone to; Home in the other side of this split tab isn't: going
+        // there changed nothing, and this side is the one Home was asked for (#1031).
         let existing = self
             .home_at(self.focused)
-            .or_else(|| self.pages.homes.first())
+            .or_else(|| {
+                self.pages.homes.iter().find(|p| {
+                    !matches!(
+                        self.locate_id(p.owner.view),
+                        Some((side, ix)) if side != self.focused && ix == self.panes[side].active
+                    )
+                })
+            })
             .map(|p| p.owner.clone());
         if self.go_to_page(existing.as_ref(), window, cx) {
             return;
         }
-        self.open_home_fresh(new_tab, start, window, cx);
+        // A pinned tab keeps its folder: Home gets a tab of its own, as a folder does (#1558).
+        let new_tab = new_tab || self.active_keeps_folder(cx);
+        self.open_home_fresh(new_tab, start || new_tab, window, cx);
     }
 
-    /// Shows Home in a new tab or the active one, whether or not another tab shows it.
+    /// What opens instead of Home while it is off (`Settings::home_on`): the user folder, in a new
+    /// tab or the active one.
+    fn open_user_folder(&mut self, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = crate::app_windows::home_folder();
+        if new_tab {
+            let at = self.panes[self.focused].tabs.len();
+            self.open_folder_tab_in(self.focused, folder, at, true, window, cx);
+            return;
+        }
+        self.clear_pages_here();
+        let view = self.active_view().clone();
+        view.update(cx, |e, cx| {
+            let there = e.display_path();
+            if !there.is_some_and(|p| crate::explorer::same_folder(p, &folder)) {
+                e.navigate(folder, arke_core::NavKind::New, cx);
+            }
+        });
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    /// Shows Home in a new tab or the active one, whether or not another tab shows it. While Home
+    /// is off, a tab that starts on it starts in the user folder, and one that had it over its
+    /// folder (a tab that comes back) shows the folder.
     pub(super) fn open_home_fresh(
         &mut self,
         new_tab: bool,
@@ -273,6 +329,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !home_on(cx) {
+            if new_tab || start {
+                self.open_user_folder(new_tab, window, cx);
+            }
+            return;
+        }
         if new_tab {
             self.open_page_tab(window, cx);
         } else {
@@ -298,6 +360,8 @@ impl Workspace {
     /// history is the caller's: this only draws the page.
     pub(super) fn show_home(&mut self, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
         let shell = Arc::clone(&self.services.shell);
+        // Its drives are those read last: one may have gone since without a notice (#1782).
+        crate::drive_check::check(&shell, cx);
         let places = Arc::clone(&self.active_view().read(cx).places);
         let shares = SettingsStore::global(cx)
             .read(cx)
@@ -369,6 +433,11 @@ impl Workspace {
                 self.open_folder_menu(*position, items, *by_key, window, cx);
                 return;
             }
+            HomeEvent::PartMenu { part, position } => {
+                let items = super::sidebar::home_part_menu(*part);
+                self.open_sidebar_menu(*position, items, cx);
+                return;
+            }
             HomeEvent::RenameFavorite(path) => {
                 let action = super::sidebar::SidebarAction::RenameFavorite(path.clone());
                 self.run_sidebar_action(action, window, cx);
@@ -382,6 +451,10 @@ impl Workspace {
             }
             HomeEvent::Search { scope, text } => {
                 self.search_from_home(*scope, text.clone(), window, cx);
+                return;
+            }
+            HomeEvent::OpenSettings => {
+                self.open_settings_for_home(window, cx);
                 return;
             }
             _ => {}
@@ -418,16 +491,17 @@ impl Workspace {
             HomeEvent::OpenRecycle => self.open_recycle(false, window, cx),
             HomeEvent::OpenInNewTab { .. }
             | HomeEvent::Menu { .. }
+            | HomeEvent::PartMenu { .. }
             | HomeEvent::RenameFavorite(_)
             | HomeEvent::MoveFavorite { .. }
+            | HomeEvent::OpenSettings
             | HomeEvent::Search { .. } => {}
             HomeEvent::Reveal(path) => {
-                let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+                let Some((parent, name)) = arke_core::path::folder_and_name(path) else {
                     return;
                 };
-                let (parent, name) = (parent.to_path_buf(), name.to_string_lossy().into());
                 view.update(cx, |e, cx| {
-                    e.navigate_selecting(parent, arke_core::NavKind::New, Some(name), cx);
+                    e.navigate_selecting(parent, arke_core::NavKind::New, Some(name.into()), cx);
                 });
             }
         }
@@ -461,18 +535,17 @@ impl Workspace {
     ) -> bool {
         let (folder, select) = match event {
             HomeEvent::OpenFolder(path) => (path.clone(), Vec::new()),
-            HomeEvent::Reveal(path) => match (path.parent(), path.file_name()) {
-                (Some(parent), Some(name)) => (
-                    parent.to_path_buf(),
-                    vec![std::sync::Arc::from(name.to_string_lossy().as_ref())],
-                ),
-                _ => return false,
+            HomeEvent::Reveal(path) => match arke_core::path::folder_and_name(path) {
+                Some((parent, name)) => (parent, vec![std::sync::Arc::from(name)]),
+                None => return false,
             },
             HomeEvent::OpenRecycle
             | HomeEvent::OpenInNewTab { .. }
             | HomeEvent::Menu { .. }
+            | HomeEvent::PartMenu { .. }
             | HomeEvent::RenameFavorite(_)
             | HomeEvent::MoveFavorite { .. }
+            | HomeEvent::OpenSettings
             | HomeEvent::Search { .. } => {
                 return false;
             }
@@ -501,6 +574,16 @@ impl Workspace {
         true
     }
 
+    /// Home was turned off: the tabs that show it show the folder under it, and Back and Forward
+    /// don't lead to it any more.
+    fn drop_home(&mut self, cx: &mut App) {
+        self.pages.homes.clear();
+        for pane in self.panes.iter().flat_map(|g| &g.tabs) {
+            pane.view
+                .update(cx, |e, _| e.forget_page(arke_core::NavPage::Home));
+        }
+    }
+
     /// Called before paint: closes each Home once its tab is gone or has navigated elsewhere.
     /// Also follows drive changes of each Home shown in its pane column (a Home in a background
     /// tab catches up when its tab shows again).
@@ -520,6 +603,10 @@ impl Workspace {
     }
 
     fn home_sync(&mut self, window: Option<&Window>, cx: &mut Context<Self>) {
+        let off = !home_on(cx);
+        if off != std::mem::replace(&mut self.pages.home_off, off) && off {
+            self.drop_home(cx);
+        }
         if self.pages.homes.is_empty() {
             return;
         }
@@ -729,7 +816,8 @@ impl Workspace {
         });
         Some(
             div()
-                .id("home-page")
+                // Scoped by pane: both panes may show Home at once.
+                .id(("home-page", side))
                 .flex_1()
                 .min_w_0()
                 .h_full()

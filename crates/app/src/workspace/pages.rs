@@ -48,6 +48,8 @@ pub(super) struct Pages {
     )>,
     /// Open Home pages, one per tab at most.
     pub(super) homes: Vec<super::home_page::HomeView>,
+    /// Home was off when this window was last drawn (`Settings::home_on`).
+    pub(super) home_off: bool,
     /// Open What's new page.
     pub(super) whats_new: Option<super::whats_new_page::WhatsNewView>,
     /// Open welcome page (`welcome.rs`).
@@ -457,16 +459,18 @@ impl Workspace {
         questions
     }
 
-    /// `page` (Settings, the Recycle Bin, What's new) with the notices of the pane it covers: what
-    /// Ctrl+Z or the sidebar's menu did, or couldn't do, shows there too. Home draws them itself.
+    /// `page` (Settings, the Recycle Bin, What's new) in pane `side`'s column, with the notices of
+    /// the pane it covers: what Ctrl+Z or the sidebar's menu did, or couldn't do, shows there too.
+    /// Home draws them itself.
     pub(super) fn over_covered_pane(
         &self,
+        side: usize,
         page: gpui::AnyElement,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         // The bin has notices of its own in the same place.
-        let taken = self.recycle_open(self.focused) && self.recycle_has_toasts(cx);
-        let view = self.active_view().clone();
+        let taken = self.recycle_open(side) && self.recycle_has_toasts(cx);
+        let view = self.panes[side].active_view().clone();
         let toasts = view
             .update(cx, |e, cx| e.render_toast_stack(cx))
             .filter(|_| !taken);
