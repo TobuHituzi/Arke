@@ -177,8 +177,8 @@ impl Workspace {
             RecycleEvent::OpenFolder(path) => {
                 let path = path.clone();
                 let existing = self
-                    .tab_showing_in(self.focused, &path, cx)
-                    .map(|ix| self.panes[self.focused].tabs[ix].view.clone());
+                    .tab_showing_from(self.focused, &path, cx)
+                    .map(|(side, ix)| self.panes[side].tabs[ix].view.clone());
                 self.close_recycle(window, cx);
                 if let Some(view) = existing
                     && let Some((side, ix)) = self.locate(&view)

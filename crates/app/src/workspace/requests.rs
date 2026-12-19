@@ -35,8 +35,8 @@ impl Workspace {
         use arke_core::takeover::Target;
         match target {
             Target::Folder(path) => {
-                if let Some(ix) = self.tab_showing_in(self.focused, &path, cx) {
-                    self.activate_in(self.focused, ix, window, cx);
+                if let Some((side, ix)) = self.tab_showing_from(self.focused, &path, cx) {
+                    self.activate_in(side, ix, window, cx);
                     self.active_view()
                         .update(cx, |e, cx| e.select_in_folder(&path, select, cx));
                 } else {
@@ -241,7 +241,7 @@ impl Workspace {
     ) {
         if new_tab || self.active_pinned_elsewhere(&path, cx) {
             let at = self.panes[self.focused].tabs.len();
-            // Both paths respect one tab per folder: the existing tab in this pane comes forward.
+            // Both paths respect one tab per folder: an existing tab in either pane comes forward.
             self.open_folder_tab(path.clone(), at, true, window, cx);
             if !select.is_empty() {
                 self.active_view()

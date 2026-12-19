@@ -2188,6 +2188,80 @@ fn new_tab_paths_respect_one_tab_per_folder(cx: &mut TestAppContext) {
     assert_eq!(count(cx), 3);
 }
 
+/// One tab per folder spans both panes: opening a folder the other pane already shows brings
+/// that pane's tab forward instead of duplicating it, from the picker and from navigation
+/// (sidebar / path bar) alike. With the setting off, duplicates open as before.
+#[gpui::test]
+fn one_tab_per_folder_spans_both_panes(cx: &mut TestAppContext) {
+    let (a, b) = if cfg!(windows) {
+        (r"C:\a", r"C:\b")
+    } else {
+        ("/a", "/b")
+    };
+    let fs = FakeFs::new();
+    fs.insert_many(a, 1);
+    fs.insert_many(b, 1);
+    let (ws, cx) = setup_workspace(cx, fs, a);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(a));
+
+    // The other pane shows b; come back to the first pane (showing a).
+    split_to(&ws, cx, b);
+    ws.update_in(cx, |ws, window, cx| ws.activate_side(0, window, cx));
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert_eq!(all_pane_paths(ws, cx), [vec![p(a)], vec![p(b)]]);
+        assert_eq!(ws.focused_pane(), 0);
+    });
+
+    // The Ctrl+T picker typing b: no new tab, the other pane's tab comes forward.
+    cx.simulate_keystrokes("ctrl-t");
+    cx.run_until_parked();
+    cx.simulate_input(b);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            all_pane_paths(ws, cx),
+            [vec![p(a)], vec![p(b)]],
+            "picker reuses the other pane's tab"
+        );
+        assert_eq!(ws.focused_pane(), 1, "that pane takes the keyboard");
+    });
+
+    // Navigation from the first pane (sidebar click / path bar) does the same.
+    ws.update_in(cx, |ws, window, cx| ws.activate_side(0, window, cx));
+    cx.run_until_parked();
+    ws.update_in(cx, |ws, window, cx| ws.navigate_active(p(b), window, cx));
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            all_pane_paths(ws, cx),
+            [vec![p(a)], vec![p(b)]],
+            "navigation reuses the other pane's tab"
+        );
+        assert_eq!(ws.focused_pane(), 1);
+    });
+
+    // With the setting off, the picker opens a duplicate in the focused pane again.
+    ws.update_in(cx, |ws, window, cx| ws.activate_side(0, window, cx));
+    cx.run_until_parked();
+    change(cx, |st| st.one_tab_per_folder = false);
+    cx.simulate_keystrokes("ctrl-t");
+    cx.run_until_parked();
+    cx.simulate_input(b);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            all_pane_paths(ws, cx),
+            [vec![p(a), p(b)], vec![p(b)]],
+            "setting off duplicates across panes"
+        );
+        assert_eq!(ws.focused_pane(), 0);
+    });
+}
+
 /// Ctrl+B collapses the sidebar to a column of icons and back (#91); the setting keeps it.
 #[gpui::test]
 fn ctrl_b_collapses_the_sidebar(cx: &mut TestAppContext) {

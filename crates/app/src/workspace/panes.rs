@@ -55,7 +55,7 @@ impl Workspace {
         let covered = self.page_title(view.entity_id()).is_some();
         if stays || covered {
             let at = self.panes[other].active + 1;
-            self.open_folder_tab_in(other, path, at, true, window, cx);
+            self.open_folder_tab_only_in(other, path, at, true, window, cx);
             return;
         }
         self.split_cue.0 = Some(view.entity_id());

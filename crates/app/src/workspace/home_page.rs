@@ -553,14 +553,18 @@ impl Workspace {
         if self.active_pinned_elsewhere(&folder, cx) {
             self.open_child_tab((self.focused, self.active_ix()), folder.clone(), true, window, cx);
         } else {
-            let Some(view) = self
-                .tab_showing_in(self.focused, &folder, cx)
-                .filter(|&ix| ix != self.active_ix())
-                .map(|ix| self.panes[self.focused].tabs[ix].view.clone())
+            let Some((found_side, view)) = self
+                .tab_showing_from(self.focused, &folder, cx)
+                .filter(|&(side, ix)| (side, ix) != (self.focused, self.active_ix()))
+                .map(|(side, ix)| (side, self.panes[side].tabs[ix].view.clone()))
             else {
                 return false;
             };
-            if let Some(page) = self.take_home_at(self.focused) {
+            // Home gives way only when the tab it reveals is in its own pane; a tab in the
+            // other pane comes forward there and Home stays where it was.
+            if found_side == self.focused
+                && let Some(page) = self.take_home_at(self.focused)
+            {
                 self.dismiss_page(&page.owner, window, cx);
             }
             if let Some((side, ix)) = self.locate(&view) {

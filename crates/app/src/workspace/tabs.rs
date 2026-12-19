@@ -105,10 +105,10 @@ impl Workspace {
     }
 
     /// "Open in new tab" and the like: with one tab per folder (a setting, on by default), a tab
-    /// already showing `path` in the same pane comes forward instead of a second one opening.
-    /// Asked for in the background (middle click), that tab stays where it is: a run of middle
-    /// clicks isn't interrupted. Duplicate tab and explicit duplicates still open one
-    /// ([`Self::open_tab`]).
+    /// already showing `path` in either pane comes forward instead of a second one opening: the
+    /// pane it lives in takes the keyboard. Asked for in the background (middle click), that tab
+    /// stays where it is (it only flashes): a run of middle clicks isn't interrupted. Duplicate
+    /// tab and explicit duplicates still open one ([`Self::open_tab`]).
     pub(crate) fn open_folder_tab(
         &mut self,
         path: PathBuf,
@@ -120,8 +120,8 @@ impl Workspace {
         self.open_folder_tab_in(self.focused, path, at, activate, window, cx);
     }
 
-    /// [`Self::open_folder_tab`] opening in pane `side` when no tab in that pane shows the folder
-    /// yet.
+    /// [`Self::open_folder_tab`] opening in pane `side` when no tab in either pane shows the
+    /// folder yet; a tab showing it in the other pane comes forward there instead.
     pub(super) fn open_folder_tab_in(
         &mut self,
         side: usize,
@@ -131,15 +131,65 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(tab_ix) = self.tab_showing_in(side, &path, cx) {
+        self.open_folder_tab_scoped(side, path, at, activate, true, window, cx);
+    }
+
+    /// [`Self::open_folder_tab_in`] for an explicit "open in this pane" (`open_in_other_pane`):
+    /// only a tab in pane `side` itself is reused, so asking for the other pane still opens the
+    /// folder there even when this pane already shows it.
+    pub(super) fn open_folder_tab_only_in(
+        &mut self,
+        side: usize,
+        path: PathBuf,
+        at: usize,
+        activate: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_folder_tab_scoped(side, path, at, activate, false, window, cx);
+    }
+
+    fn open_folder_tab_scoped(
+        &mut self,
+        side: usize,
+        path: PathBuf,
+        at: usize,
+        activate: bool,
+        cross_pane: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let existing = if cross_pane {
+            self.tab_showing_from(side, &path, cx)
+        } else {
+            self.tab_showing_in(side, &path, cx).map(|ix| (side, ix))
+        };
+        if let Some((found_side, tab_ix)) = existing {
             if activate {
-                self.activate_in(side, tab_ix, window, cx);
+                self.activate_in(found_side, tab_ix, window, cx);
             } else {
-                self.flash_tab(side, tab_ix, cx);
+                self.flash_tab(found_side, tab_ix, cx);
             }
             return;
         }
         self.open_tab_in(side, path, at, activate, window, cx);
+    }
+
+    /// The tab showing `path` in either pane, as `(side, ix)`, subject to one-tab-per-folder:
+    /// pane `preferred` is searched first, then the other one.
+    pub(super) fn tab_showing_from(
+        &self,
+        preferred: usize,
+        path: &Path,
+        cx: &App,
+    ) -> Option<(usize, usize)> {
+        let preferred = preferred.min(1);
+        self.tab_showing_in(preferred, path, cx)
+            .map(|ix| (preferred, ix))
+            .or_else(|| {
+                let other = 1 - preferred;
+                self.tab_showing_in(other, path, cx).map(|ix| (other, ix))
+            })
     }
 
     /// The tab in pane `side` showing `path`, with no page over it, subject to one-tab-per-folder.
@@ -211,17 +261,17 @@ impl Workspace {
                 continue;
             }
             self.open_child_tab(opener, dir.clone(), false, window, cx);
-            if let Some(ix) = self.tab_showing_in(opener.0, dir, cx) {
-                let view = self.panes[opener.0].tabs[ix].view.clone();
+            if let Some((side, ix)) = self.tab_showing_from(opener.0, dir, cx) {
+                let view = self.panes[side].tabs[ix].view.clone();
                 view.update(cx, |explorer, cx| {
                     explorer.select_in_folder(dir, names.clone(), cx);
                 });
             }
         }
         if let Some((dir, _)) = folders.first()
-            && let Some(ix) = self.tab_showing_in(opener.0, dir, cx)
+            && let Some((side, ix)) = self.tab_showing_from(opener.0, dir, cx)
         {
-            self.activate_in(opener.0, ix, window, cx);
+            self.activate_in(side, ix, window, cx);
         }
     }
 
@@ -1031,17 +1081,17 @@ impl Workspace {
         cx.stop_propagation();
     }
 
-    pub(super) fn navigate_active(
+    pub(crate) fn navigate_active(
         &mut self,
         path: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(ix) = self
-            .tab_showing_in(self.focused, &path, cx)
-            .filter(|&ix| ix != self.active_ix())
+        if let Some((side, ix)) = self
+            .tab_showing_from(self.focused, &path, cx)
+            .filter(|&(side, ix)| (side, ix) != (self.focused, self.active_ix()))
         {
-            self.activate_in(self.focused, ix, window, cx);
+            self.activate_in(side, ix, window, cx);
             return;
         }
         if self.active_pinned_elsewhere(&path, cx) {
@@ -1055,7 +1105,7 @@ impl Workspace {
     }
 
     /// A folder typed or picked in the path bar of a folder tab: opens in that tab, or with one
-    /// tab per folder on, switches to a tab in the same pane already showing it.
+    /// tab per folder on, switches to a tab in either pane already showing it.
     pub(super) fn path_typed(
         &mut self,
         source: &Entity<Explorer>,
