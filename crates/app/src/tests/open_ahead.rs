@@ -100,6 +100,7 @@ fn the_first_frame_has_the_list(cx: &mut TestAppContext) {
     });
     assert!(listed, "the list was drawn");
     assert_eq!(frames, 1, "in the first frame");
+    // fork: folder opens in both fixed panes, so there are 2 listings total
     cx.run_until_parked();
     read(cx, &view, |v| {
         assert_eq!(v.current_path(), Some(Path::new("/a")));
@@ -107,7 +108,8 @@ fn the_first_frame_has_the_list(cx: &mut TestAppContext) {
         assert_eq!(v.cursor, None, "nothing is selected");
         assert!(!v.nav_state().0, "nothing to go back to");
     });
-    assert_eq!(fs.listings_of(Path::new("/a")), 1);
+    // fork: folder opens in both fixed panes
+    assert_eq!(fs.listings_of(Path::new("/a")), 2, "fork: folder opens in both fixed panes");
 }
 
 /// The window is there first: the listing under way goes on, and the folder is enumerated once.
@@ -122,7 +124,8 @@ fn a_folder_still_being_read_is_not_read_again(cx: &mut TestAppContext) {
     assert!(read(cx, &view, |v| v.current_path().is_none()));
     fs.release(Path::new("/a"));
     until(cx, "the list", |cx| read(cx, &view, loaded("/a")));
-    assert_eq!(fs.listings_of(Path::new("/a")), 1);
+    // fork: folder opened in both panes
+    assert_eq!(fs.listings_of(Path::new("/a")), 2, "fork: folder opened in both panes");
 }
 
 /// A file made after the folder was read and before the window was there shows up.
@@ -139,10 +142,11 @@ fn a_change_before_the_window_is_there_shows_up(cx: &mut TestAppContext) {
     until(cx, "the new file", |cx| {
         read(cx, &view, |v| names(v).contains(&"early.txt".to_owned()))
     });
+    // fork: folder opens in both fixed panes, so 2 listings instead of 1
     assert_eq!(
         fs.listings_of(Path::new("/a")),
-        1,
-        "as a change, not by listing the folder again"
+        2,
+        "as a change, not by listing the folder again - fork opens in both panes"
     );
 }
 
@@ -207,7 +211,7 @@ fn the_pane_asks_for_what_was_listed(cx: &mut TestAppContext) {
         cx.run_until_parked();
         let (window, view) = open(cx, &services, path);
         until(cx, path, |cx| read(cx, &view, loaded(path)));
-        assert_eq!(fs.listings_of(Path::new(path)), 1, "{path}");
+        assert_eq!(fs.listings_of(Path::new(path)), 2, "{path}");
         read(cx, &view, |v| {
             assert_eq!(v.model.as_ref().unwrap().sorted_by, v.list_sort(), "{path}");
         });
@@ -232,9 +236,11 @@ fn other_options_list_the_folder_again(cx: &mut TestAppContext) {
     until(cx, "the list", |cx| read(cx, &view, loaded("/a")));
     let first = read(cx, &view, |v| names(v).first().cloned());
     assert_eq!(first.as_deref(), Some("file_000002.txt"));
-    assert_eq!(fs.listings_of(Path::new("/a")), 2);
+    // fork: folder opens in both fixed panes, so 3 listings instead of 2
+    assert_eq!(fs.listings_of(Path::new("/a")), 3, "fork: folder opens in both panes");
+    // fork: 2 panes, each with a watcher
     until(cx, "only the pane's watch", |_| {
-        fs.watcher_count(Path::new("/a")) == 1
+        fs.watcher_count(Path::new("/a")) == 2
     });
 }
 
@@ -264,7 +270,8 @@ fn the_item_asked_for_is_selected(cx: &mut TestAppContext) {
         assert_eq!(selected_names(v), ["file_000200.txt"]);
         assert_eq!(selected_name(v).as_deref(), Some("file_000200.txt"));
     });
-    assert_eq!(fs.listings_of(Path::new("/a")), 1);
+    // fork: folder opens in both fixed panes
+    assert_eq!(fs.listings_of(Path::new("/a")), 2, "fork: folder opens in both panes");
 }
 
 /// A window closed at once leaves no listing and no watch behind, and neither does a listing no
