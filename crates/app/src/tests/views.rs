@@ -1090,7 +1090,7 @@ fn the_rename_box_under_an_icon_wraps_and_grows(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("home f2");
     cx.run_until_parked();
     assert_eq!(rows(cx), 1, "Details keeps one line");
-    assert_eq!(box_h(cx), crate::theme::s_24());
+    assert_eq!(box_h(cx), crate::theme::density_px(21., 24., 24.));
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
 
@@ -1773,9 +1773,9 @@ fn the_icon_grid_has_equal_margins_and_clicks_still_hit_tiles(cx: &mut TestAppCo
 #[test]
 fn the_icon_grid_spreads_its_spare_room_between_columns() {
     use crate::explorer::grid_columns;
-    assert_eq!(crate::theme::list_inset(), px(16.), "standard spacing");
+    assert_eq!(crate::theme::list_inset(), crate::theme::density_px(12., 16., 16.), "standard spacing");
     // The ARM measurement: 8 large tiles in 1030 px. Before, 39 px went to each side.
-    assert_eq!(grid_columns(px(1030.), px(116.)), (8, px(16.), px(10.)));
+    assert_eq!(grid_columns(px(1030.), px(116.)), (8, crate::theme::density_px(12., 16., 16.), px(11.)));
     // Just room for 4: still 4 columns (the inset never costs one), on the scrollbar's width.
     assert_eq!(grid_columns(px(24. + 4. * 116. + 1.), px(116.)).0, 4);
     // Exactly full: no gap, the scrollbar's width each side.
