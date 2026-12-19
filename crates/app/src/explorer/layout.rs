@@ -930,14 +930,14 @@ mod tests {
         assert!(f.preview && f.preview_w == preview_min(), "{f:?}");
         assert!(!fit(&columns(500., Some(400.))).preview);
         // A narrow current column is its own minimum, so a small pane keeps the preview.
-        let f = fit(&columns(4. + 240. + 160. + 300., Some(160.)));
+        let f = fit(&columns(2. + 240. + 160. + 300., Some(160.))); // fork: 2px divider
         assert!(
             f.preview && f.preview_w == crate::theme::scaled_px(300.),
             "{f:?}"
         );
         // Dragging stops where the preview would go below its minimum.
         let i = columns(1400., Some(300.));
-        assert_eq!(current_room(&i), px(1400. - 4. - 240.) - preview_min());
+        assert_eq!(current_room(&i), px(1400. - 2. - 240.) - preview_min()); // fork: 2px divider
         // The parent may take room until the current column is down to its own width.
         assert_eq!(
             parent_room(&i),

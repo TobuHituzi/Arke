@@ -207,7 +207,8 @@ impl Explorer {
 
     /// Shorter texts in the pane row (in split view or when the pane is narrow).
     pub(in crate::explorer) fn compact_bar(&self) -> bool {
-        self.pane.split || self.measured.bar_width < compact_bar()
+        // Fork: both panes always exist, so split alone does not mean narrow.
+        self.measured.bar_width < compact_bar()
     }
 
     /// With nothing selected, the pane row's end before the view buttons: paste and new folder.
