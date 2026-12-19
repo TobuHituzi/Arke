@@ -1549,6 +1549,14 @@ pub fn overlay() -> Rgba {
 pub fn fade() -> Rgba {
     alpha(surface(), 0.62)
 }
+/// The veil over the pane that does not have the keyboard: the focused pane keeps its plain
+/// paper, and the other one greys out under this, tab strip and list alike. Light: the veil
+/// color at 8% turns the near-white paper a clear light gray while text stays readable. Dark:
+/// black at 28% sinks the paper and its text a step without hiding either.
+pub fn pane_dim() -> Rgba {
+    alpha(p().veil, if is_dark() { 0.28 } else { 0.08 })
+}
+
 /// Dialog backdrop.
 pub fn veil() -> Rgba {
     alpha(p().veil, 0.32)

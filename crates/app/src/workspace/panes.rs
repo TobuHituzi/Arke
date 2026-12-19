@@ -378,13 +378,26 @@ impl Workspace {
                 list.into_any_element()
             };
         let column = div()
+            .relative()
             .flex()
             .flex_col()
             .min_w_0()
             .children(
                 Self::strip_own_row(cx).then(|| self.render_tab_strip(side, false, window, cx)),
             )
-            .child(list);
+            .child(list)
+            // The pane without the keyboard greys out as a whole; the focused one keeps its
+            // plain paper. The veil has no mouse handlers, so clicks still reach the pane
+            // under it and focusing it lifts the veil.
+            .when(side != self.focused, |d| {
+                d.child(
+                    div()
+                        .debug_selector(move || format!("pane-dim-{side}"))
+                        .absolute()
+                        .inset_0()
+                        .bg(theme::pane_dim()),
+                )
+            });
         if self.orientation == PaneOrientation::Vertical {
             if side == 0 {
                 column
