@@ -1039,9 +1039,10 @@ fn rename_box_shows_the_name_in_every_view(cx: &mut TestAppContext) {
             v.renaming.as_ref().map(|r| r.input.read(cx).rows_drawn())
         });
         if mode.0 == ViewMode::Details {
+            // fork: compact density gives s_21() instead of s_24()
             assert_eq!(
                 shown.size.height,
-                crate::theme::s_24(),
+                crate::theme::density_px(21., 24., 24.),
                 "{mode:?}: one line"
             );
             assert_eq!(rows, Some(1), "{mode:?}: one line");

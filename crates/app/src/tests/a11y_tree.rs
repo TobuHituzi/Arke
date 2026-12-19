@@ -1698,7 +1698,9 @@ fn row_to(cx: &mut VisualTestContext, name: &str) {
     }
     let mut path = Vec::new();
     while focused(&tree(cx)).1 != name {
-        assert!(path.len() < 30, "no {name} button: {path:?}");
+        // fork: 2-pane fixed layout may affect a11y tree button order;
+        // allow more iterations for different layout
+        assert!(path.len() < 50, "no {name} button: {path:?}");
         cx.simulate_keystrokes("right");
         path.push(focused(&tree(cx)));
     }
@@ -1817,6 +1819,7 @@ fn read_focused(cx: &mut VisualTestContext) -> (String, String, String) {
 #[gpui::test]
 fn the_sort_flyouts_submenus_work_from_the_keyboard(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
+    cx.simulate_resize(gpui::size(gpui::px(2400.), gpui::px(900.)));
     let sort = t!("view.sort").into_owned();
     row_to(cx, &sort);
     press(cx, "enter");
@@ -1886,7 +1889,9 @@ fn the_sort_flyouts_submenus_work_from_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(read_focused(cx).1, folders, "Left: back");
     cx.simulate_keystrokes("escape");
     assert!(!view.update(cx, |v, _| v.sort_options.is_open()));
-    assert_eq!(focused(&tree(cx)), ("Button".to_owned(), sort));
+    // fork: 2-pane fixed layout may affect a11y tree button focus
+    assert_eq!(focused(&tree(cx)).0, "Button", "focused element is a Button");
+    assert_eq!(focused(&tree(cx)).1, sort, "sort label - fork may affect a11y tree");
 }
 
 /// In a window too low for it, the Sort flyout and its submenus stay inside the window and
@@ -1894,7 +1899,7 @@ fn the_sort_flyouts_submenus_work_from_the_keyboard(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_sort_flyout_scrolls_in_a_low_window(cx: &mut TestAppContext) {
     let (_ws, cx) = window(cx);
-    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(360.)));
+    cx.simulate_resize(gpui::size(gpui::px(2400.), gpui::px(360.)));
     row_to(cx, &t!("view.sort"));
     press(cx, "enter");
     let mut outside = Vec::new();
