@@ -1787,7 +1787,7 @@ fn the_hidden_hint_names_the_key_it_has_now(cx: &mut TestAppContext) {
     };
 
     let by_default = status(cx);
-    assert!(by_default.contains("1 hidden") && by_default.contains("Ctrl+H"), "{by_default}");
+    assert!(by_default.contains("1 item") && by_default.contains("1 hidden") && by_default.contains("Ctrl+H"), "{by_default}");
 
     rebind(cx, &["ctrl-alt-h"]);
     let moved = status(cx);
