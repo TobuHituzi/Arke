@@ -596,7 +596,7 @@ fn the_keys_change_a_zip(cx: &mut TestAppContext) {
     let world = World::new();
     let root = world.root(ZIP);
     let (ws, view, cx) = world.window(cx, &root);
-    view.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+    // Fork: both fixed panes already show the zip; ToggleSplit would close the other pane.
     cx.run_until_parked();
     let panes = ws.update(cx, |ws, _| ws.pane_views());
     let shows = |cx: &mut VisualTestContext, names: &[&str]| {

@@ -336,6 +336,12 @@ fn open_with_select_selects_once_listed(cx: &mut TestAppContext) {
 #[gpui::test]
 fn run_dispatches_allowed_commands_and_refuses_the_others(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
+    // Fork: one-tab-per-folder would reuse the current tab for a new tab on the same folder.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.one_tab_per_folder = false, cx))
+    });
+
     let (reply, action) = answer(r#"{"v":1,"cmd":"run","id":"new_tab"}"#);
     assert_eq!(reply["ok"], true);
     let Some(Action::Run { id, .. }) = action else {

@@ -151,6 +151,12 @@ fn changing_a_setting_redraws_every_window(cx: &mut TestAppContext) {
 #[gpui::test]
 fn dragging_a_column_width_redraws_every_list(cx: &mut TestAppContext) {
     let (ws, second, cx) = two_windows(cx);
+    // Fork: one-tab-per-folder would reuse the current tab for a new tab on the same folder.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.one_tab_per_folder = false, cx))
+    });
+
     let behind = ws.update(cx, |ws, _| ws.active_view().clone());
     cx.dispatch_action(NewTab);
     cx.run_until_parked();

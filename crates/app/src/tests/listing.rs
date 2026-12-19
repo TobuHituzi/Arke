@@ -1761,7 +1761,8 @@ fn the_hidden_hint_names_the_key_it_has_now(cx: &mut TestAppContext) {
         ],
     );
     let (ws, cx) = setup_workspace(cx, fs, r"C:\h");
-    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(800.)));
+    // Fork: two panes share the width, so widen further for a non-compact pane bar.
+    cx.simulate_resize(gpui::size(gpui::px(2400.), gpui::px(800.)));
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\h"));
     // Drawn, so the pane has its width and the bar isn't the compact one.
@@ -1786,7 +1787,7 @@ fn the_hidden_hint_names_the_key_it_has_now(cx: &mut TestAppContext) {
     };
 
     let by_default = status(cx);
-    assert!(by_default.contains("1 hidden (Ctrl+H"), "{by_default}");
+    assert!(by_default.contains("1 hidden") && by_default.contains("Ctrl+H"), "{by_default}");
 
     rebind(cx, &["ctrl-alt-h"]);
     let moved = status(cx);

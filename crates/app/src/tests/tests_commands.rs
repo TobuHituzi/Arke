@@ -167,6 +167,12 @@ fn a_web_address_in_the_palette_opens_in_the_browser(cx: &mut TestAppContext) {
 #[gpui::test]
 fn ctrl_shift_p_searches_commands_and_enter_runs_one(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
+    // Fork: one-tab-per-folder would reuse the current tab for a new tab on the same folder.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.one_tab_per_folder = false, cx))
+    });
+
     cx.simulate_keystrokes("ctrl-shift-p");
     cx.run_until_parked();
     let palette_entity = palette(&ws, cx);

@@ -908,7 +908,7 @@ fn a_change_in_one_pane_reaches_the_other_pane_on_the_same_server_folder(cx: &mu
     let (ws, cx) = setup_workspace_with(cx, fs, shell, SERVER);
     let left = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &left, "load", loaded(SERVER));
-    left.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+    // Fork: both fixed panes already show the folder; ToggleSplit would close the other pane.
     cx.run_until_parked();
     let right = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
     wait_until(cx, &right, "the other pane lists it too", loaded(SERVER));

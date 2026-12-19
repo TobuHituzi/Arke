@@ -809,11 +809,12 @@ mod tests {
     fn the_default_name_width_follows_the_room() {
         let rest =
             others().iter().fold(px(0.), |s, w| s + col_gap() + *w) + row_pad_l() + row_pad_r();
-        let mid = columns(rest + crate::theme::scaled_px(380.), None, &others());
-        assert_eq!(mid.name, crate::theme::scaled_px(380.));
+        // Fork: the name column caps at 360px (upstream 480), so probe below the cap.
+        let mid = columns(rest + crate::theme::scaled_px(340.), None, &others());
+        assert_eq!(mid.name, crate::theme::scaled_px(340.));
         assert_eq!(
             mid.row,
-            rest + crate::theme::scaled_px(380.),
+            rest + crate::theme::scaled_px(340.),
             "fills the room exactly"
         );
         let wide = columns(crate::theme::scaled_px(2400.), None, &others());
@@ -827,14 +828,14 @@ mod tests {
             theme::col_type(),
             crate::theme::scaled_px(200.),
         ];
-        let c = columns(rest + crate::theme::scaled_px(380.), None, &wider);
+        let c = columns(rest + crate::theme::scaled_px(340.), None, &wider);
         assert_eq!(
             c.name,
-            crate::theme::scaled_px(380.) - (crate::theme::scaled_px(200.) - theme::col_size())
+            crate::theme::scaled_px(340.) - (crate::theme::scaled_px(200.) - theme::col_size())
         );
         assert_eq!(
             c.row,
-            rest + crate::theme::scaled_px(380.),
+            rest + crate::theme::scaled_px(340.),
             "a wider Size still fits"
         );
         let more = [
@@ -913,7 +914,7 @@ mod tests {
         };
         let f = fit(&columns(1400., Some(300.)));
         assert!(
-            f.preview && f.preview_w == px(1400. - 4. - 240. - 300.),
+            f.preview && f.preview_w == px(1400. - 2. - 240. - 300.), // fork: 2px divider
             "{f:?}"
         );
         let f = fit(&columns(1400., None));

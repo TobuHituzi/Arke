@@ -277,7 +277,8 @@ impl Explorer {
         // A short window: the list ends above the window's edge (and scrolls) rather than being
         // pushed up over its own button. It opens under the button, which is centered in the
         // title row.
-        let top = (theme::h_bar() + theme::h_ctl()) / 2. + theme::s_4();
+        // Fork: the pane bar sits below the pane tab strip (one more h_bar).
+        let top = theme::h_bar() + (theme::h_bar() + theme::h_ctl()) / 2. + theme::s_4();
         let max_h = panel_max_h()
             .min(viewport.height - top - theme::s_8())
             .max(theme::h_ctl() * 2.);
