@@ -356,14 +356,6 @@ fn the_home_row_casts_a_shadow_only_when_scrolled(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "sidebar-scroll-shadow"), "back at the top");
 }
 
-
-
-
-
-
-
-
-
 fn right_click(cx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
     cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
@@ -672,6 +664,59 @@ fn the_recycle_bin_and_the_shelf_line_up_with_the_other_rows(cx: &mut TestAppCon
     assert!(
         bounds(cx, "recycle-icon").left() > heading,
         "under the list"
+    );
+}
+
+/// With the Shelf moved above the Recycle Bin and away from the favorites, neither row makes room
+/// for a tree chevron: they line up with the headings' icons, not one row indented (#2040).
+#[gpui::test]
+fn a_shelf_moved_to_the_top_leaves_the_recycle_bin_aligned(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    change(cx, |st| {
+        st.pinned = vec![std::path::PathBuf::from(r"C:\")];
+        st.sidebar_order = [
+            "shelf",
+            "recycle_bin",
+            "home",
+            "favorites",
+            "this_pc",
+            "network",
+            "tabs",
+        ]
+        .map(String::from)
+        .to_vec();
+    });
+    refresh(cx);
+    let heading = bounds(cx, "this-pc-header-icon").left();
+    assert_eq!(bounds(cx, "shelf-icon").left(), heading, "the Shelf");
+    assert_eq!(
+        bounds(cx, "recycle-icon").left(),
+        heading,
+        "the Recycle Bin"
+    );
+
+    // Right under the favorites' list they still line up with its folders.
+    change(cx, |st| {
+        st.sidebar_order = [
+            "home",
+            "favorites",
+            "shelf",
+            "recycle_bin",
+            "this_pc",
+            "network",
+            "tabs",
+        ]
+        .map(String::from)
+        .to_vec();
+    });
+    refresh(cx);
+    assert!(
+        bounds(cx, "shelf-icon").left() > heading,
+        "the Shelf, under the list"
+    );
+    assert!(
+        bounds(cx, "recycle-icon").left() > heading,
+        "the Recycle Bin, under the list"
     );
 }
 

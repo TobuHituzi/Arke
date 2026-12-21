@@ -193,10 +193,17 @@ impl Workspace {
     }
 
     /// The tab in pane `side` showing `path`, with no page over it, subject to one-tab-per-folder.
+    /// A folder shortcut asked for again (#1891): the tab that went through it shows its target.
     pub(super) fn tab_showing_in(&self, side: usize, path: &Path, cx: &App) -> Option<usize> {
         let tabs = self.panes[side].tabs.iter().enumerate().map(|(ix, tab)| {
             let path = (self.page_title(tab.view.entity_id()).is_none())
-                .then(|| tab.view.read(cx).display_path().map(std::path::Path::to_path_buf))
+                .then(|| {
+                    let view = tab.view.read(cx);
+                    view.display_path()
+                        .is_some_and(|p| crate::explorer::same_folder(p, path))
+                        .then(|| path.to_path_buf())
+                        .or_else(|| view.reached_through(path).then(|| path.to_path_buf()))
+                })
                 .flatten();
             (ix, path)
         });
@@ -1125,18 +1132,32 @@ impl Workspace {
     /// [`Explorer::keeps_folder`](crate::explorer::Explorer::keeps_folder)).
     pub(super) fn active_pinned_elsewhere(&self, path: &Path, cx: &App) -> bool {
         self.active_keeps_folder(cx)
-            && self
-                .active_view()
-                .read(cx)
-                .display_path()
-                .is_none_or(|here| !crate::explorer::same_folder(here, path))
+            && (self.active_shows_page()
+                || self
+                    .active_view()
+                    .read(cx)
+                    .display_path()
+                    .is_none_or(|here| !crate::explorer::same_folder(here, path)))
+    }
+
+    /// Whether a place (a page such as Home or the Recycle Bin) opens in a tab of its own: asked
+    /// for, or because the active tab is pinned. Every page opener goes through this, so a
+    /// pinned tab is never navigated away by a new entry point (#1558).
+    pub(super) fn needs_own_tab(&self, asked: bool, cx: &App) -> bool {
+        asked || self.active_keeps_folder(cx)
+    }
+
+    /// The active side shows a page (Home, the Recycle Bin, Settings...) over its folder.
+    fn active_shows_page(&self) -> bool {
+        self.page_icon(self.active_view().entity_id()).is_some()
     }
 
     /// The active side of the active tab keeps its folder (a pinned tab): any other place,
-    /// Home too (#1558), opens in a new tab.
+    /// Home too (#1558), opens in a new tab. A pinned tab that shows a page keeps the page the
+    /// same way, whether or not a folder is under it.
     pub(super) fn active_keeps_folder(&self, cx: &App) -> bool {
         let view = self.active_view().read(cx);
-        let released = view.locked && !view.keeps_folder();
+        let released = view.locked && !view.keeps_folder() && !self.active_shows_page();
         let tab = self.panes[self.focused].active_tab();
         tab.keeps() && !released
     }

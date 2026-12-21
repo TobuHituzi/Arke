@@ -509,10 +509,10 @@ fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<Pix
         .unwrap_or_else(|| panic!("{selector} is not drawn"))
 }
 
-/// Drags the preview pane's edge (its left border) by `dx`.
+/// Drags the shared preview pane's edge (its left border) by `dx`.
 fn drag_preview_edge(cx: &mut VisualTestContext, dx: Pixels) {
-    let pane = drawn(cx, "preview-pane");
-    let at = point(pane.left() + px(3.), pane.center().y);
+    let pane = drawn(cx, "shared-preview");
+    let at = point(pane.left() - px(2.), pane.center().y);
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_move(
         at + point(dx / 2., px(0.)),
@@ -524,6 +524,143 @@ fn drag_preview_edge(cx: &mut VisualTestContext, dx: Pixels) {
     cx.run_until_parked();
 }
 
+/// A reported layout adapted to the fork's fixed two panes: a 2400 px window with the sidebar,
+/// the shared preview dragged to 336 px, Date created on and some columns sized by hand. Both
+/// panes draw the list and share the preview, so each gets about half the room the preview
+/// leaves. The columns fit beside the preview (Name gives way, the hand-sized columns keep
+/// their widths), also after widening the preview or a column by dragging; once Name is at its
+/// minimum the list scrolls, and its end clears the preview pane. The narrow pane drops the Type
+/// column first, as the fork does in a split, so the preview has to go wider before the list
+/// scrolls (#1684).
+#[gpui::test]
+fn columns_fit_beside_the_preview_pane(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\p", vec![file("a.txt", 1), file("b.txt", 2)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\p");
+    // Focus the trailing pane: it draws last, so its header cells are the ones `debug_bounds`
+    // reports (both panes draw a Details header).
+    ws.update_in(cx, |ws, window, cx| ws.activate_side(1, window, cx));
+    cx.simulate_resize(gpui::size(px(2400.), px(900.)));
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\p"));
+    change_settings(cx, |st| {
+        st.remember_folder_views = false;
+        st.preview_pane = true;
+        st.preview_width = Some(336);
+        st.show_created = true;
+        st.column_widths.set(Col::Created, Some(149));
+        st.column_widths.set(Col::Type, Some(149));
+        st.column_widths.set(Col::Size, Some(75));
+    });
+    cx.run_until_parked();
+    let shared_width = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update(cx, |ws, _| ws.shared_preview_for_test())
+            .map(|s| f32::from(s.width))
+    };
+    assert_eq!(shared_width(&ws, cx), Some(336.));
+    let hand_sized = |cx: &mut VisualTestContext| {
+        [Col::Modified, Col::Created, Col::Type, Col::Size].map(|col| {
+            let cols = columns(&view, cx);
+            cols.iter().find(|c| c.0 == col).map(|c| c.2)
+        })
+    };
+    let widths = [120., 149., 149., 75.].map(|w| Some(px(w)));
+    let size_clears_the_preview = |cx: &mut VisualTestContext, when: &str| {
+        let size = drawn(cx, "details-header-size");
+        let pane = drawn(cx, "shared-preview");
+        assert!(
+            size.right() <= pane.left(),
+            "{when}: the Size header ends at {:?}, under the preview pane from {:?}",
+            size.right(),
+            pane.left()
+        );
+    };
+    let scroll_max =
+        |cx: &mut VisualTestContext| view.update(cx, |v, _| v.list_scroll_max_for_test().x);
+
+    size_clears_the_preview(cx, "336 px preview");
+    assert!(scroll_max(cx) < px(0.5), "fits without scrolling");
+    assert_eq!(hand_sized(cx), widths);
+
+    // A wider preview pane: both panes share it, so each gives up half the width and Name in
+    // the focused pane narrows by 50; the others keep their widths.
+    let name = columns(&view, cx)[0].2;
+    drag_preview_edge(cx, px(-100.));
+    assert_eq!(shared_width(&ws, cx), Some(436.));
+    assert_eq!(columns(&view, cx)[0].2, name - px(50.));
+    size_clears_the_preview(cx, "436 px preview");
+    assert!(scroll_max(cx) < px(0.5), "still fits without scrolling");
+    assert_eq!(hand_sized(cx), widths);
+
+    // Sizing Size by hand: its divider follows the cursor (Name holds still during the drag),
+    // and Name gives up the room on release.
+    drag_divider(&view, cx, Col::Size, px(40.));
+    let widths = [120., 149., 149., 115.].map(|w| Some(px(w)));
+    assert_eq!(hand_sized(cx), widths);
+    assert_eq!(saved_width(cx, Col::Size), Some(115));
+    let after_size_drag = columns(&view, cx)[0].2;
+    assert_eq!(after_size_drag, name - px(90.));
+
+    // Wider still: the fork drops Type from the narrow split's columns first, keeping the
+    // hand-sized columns; then Name gives way to its minimum and the columns scroll under the
+    // preview (#1684). The width dragged to is kept.
+    drag_preview_edge(cx, px(-150.));
+    assert_eq!(shared_width(&ws, cx), Some(586.));
+    let widths_without_type = [120., 149., 115.].map(|w| Some(px(w)));
+    let without_type = |cx: &mut VisualTestContext| {
+        let cols = columns(&view, cx);
+        [Col::Modified, Col::Created, Col::Size]
+            .map(|col| cols.iter().find(|c| c.0 == col).map(|c| c.2))
+    };
+    assert_eq!(without_type(cx), widths_without_type);
+    assert!(
+        hand_sized(cx)[2].is_none(),
+        "the Type column steps aside in a narrow pane"
+    );
+    drag_preview_edge(cx, px(-364.));
+    assert_eq!(shared_width(&ws, cx), Some(950.));
+    assert_eq!(columns(&view, cx)[0].2, crate::theme::col_name());
+    assert_eq!(without_type(cx), widths_without_type);
+    assert!(
+        scroll_max(cx) > px(0.5),
+        "the columns scroll beside the wider preview"
+    );
+
+    // A narrower window: the width dragged to is kept as a share of the room it was dragged in,
+    // so the preview shrinks with the window, the list never below its bare minimum (#1684).
+    cx.simulate_resize(gpui::size(px(1900.), px(900.)));
+    cx.run_until_parked();
+    let fit = shared_width(&ws, cx).expect("shrunk preview");
+    assert!(fit > 0. && fit < 950., "shrunk with the window: {fit}");
+    let (list, bare) = view.update(cx, |v, _| {
+        (v.list_bounds_for_test().size.width, v.bare_list_width())
+    });
+    assert!(list >= bare - px(1.), "{list:?} keeps {bare:?}");
+    // A window too narrow for the shared preview and both bare lists: the preview is not drawn,
+    // and still switched on.
+    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+    cx.run_until_parked();
+    assert_eq!(shared_width(&ws, cx), None, "hidden");
+    assert!(
+        cx.update(|_, cx| crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .preview_pane),
+        "still on"
+    );
+    // Back in the window it was dragged in: exactly the width dragged.
+    cx.simulate_resize(gpui::size(px(2400.), px(900.)));
+    cx.run_until_parked();
+    assert_eq!(shared_width(&ws, cx), Some(950.));
+    let list = view.update(cx, |v, _| v.list_bounds_for_test());
+    cx.simulate_event(gpui::ScrollEvent {
+        position: list.origin + point(px(80.), px(40.)),
+        delta: gpui::ScrollDelta::Pixels(point(px(-2000.), px(0.))),
+        ..gpui::ScrollEvent::default()
+    });
+    cx.run_until_parked();
+    size_clears_the_preview(cx, "scrolled to the end");
+}
 
 /// Links get their target in the Link target column (read in the background) and "Go to link
 /// target", which opens the target's folder with the target selected.

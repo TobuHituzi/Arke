@@ -151,6 +151,7 @@ impl Workspace {
                 mins,
                 wants,
                 crate::prefs::preview_width(),
+                crate::prefs::preview_room(),
             )
         } else {
             None
