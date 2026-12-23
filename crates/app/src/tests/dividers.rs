@@ -687,7 +687,11 @@ fn the_pane_ratio_is_saved_when_the_divider_drag_ends(cx: &mut TestAppContext) {
         cx.update(|_, cx| {
             SettingsStore::global(cx)
                 .read(cx)
-                .settings
+                .state
+                .get()
+                .session_windows
+                .first()
+                .expect("the window's session is saved")
                 .session
                 .migrated_ratio()
         })
@@ -782,7 +786,11 @@ fn stacked_panes_drag_the_divider_on_the_y_axis_and_reset(cx: &mut TestAppContex
     assert_eq!(
         cx.update(|_, cx| SettingsStore::global(cx)
             .read(cx)
-            .settings
+            .state
+            .get()
+            .session_windows
+            .first()
+            .expect("the window's session is saved")
             .session
             .migrated_orientation()),
         PaneOrientation::Vertical,
@@ -791,7 +799,11 @@ fn stacked_panes_drag_the_divider_on_the_y_axis_and_reset(cx: &mut TestAppContex
     assert_eq!(
         cx.update(|_, cx| SettingsStore::global(cx)
             .read(cx)
-            .settings
+            .state
+            .get()
+            .session_windows
+            .first()
+            .expect("the window's session is saved")
             .session
             .migrated_ratio()),
         moved,

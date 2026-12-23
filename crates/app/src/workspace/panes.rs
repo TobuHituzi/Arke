@@ -3,12 +3,13 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{AnyElement, Context, MouseDownEvent, MouseMoveEvent, Window, div, prelude::*, px};
-
+use gpui::{
+    AnyElement, Context, Entity, MouseDownEvent, MouseMoveEvent, Window, div, prelude::*, px,
+};
 use rust_i18n::t;
 
 use super::{DraggedTab, Workspace};
-use crate::explorer::PaneInfo;
+use crate::explorer::{Explorer, PaneInfo};
 use crate::settings::PaneOrientation;
 use crate::splitter::{DragEnd, Splitter};
 use crate::theme;
@@ -194,6 +195,39 @@ impl Workspace {
             tab.view.update(cx, |e, cx| e.set_pane_info(info, cx));
         }
         self.shared_preview = shared;
+        self.note_panes_drawn(cx);
+    }
+
+    /// Tells the panes that came to the front since the last frame, and the ones now behind
+    /// another tab, so what those keep up to date waits until they are back. One that went to
+    /// another window hears from that one.
+    fn note_panes_drawn(&mut self, cx: &mut Context<Self>) {
+        let panes: Vec<&Entity<Explorer>> = self
+            .panes
+            .iter()
+            .map(|group| group.active_view())
+            .collect();
+        let same = panes.len() == self.panes_drawn.len()
+            && panes
+                .iter()
+                .zip(&self.panes_drawn)
+                .all(|(pane, drawn)| pane.entity_id() == drawn.entity_id());
+        if same {
+            return;
+        }
+        let now: Vec<Entity<Explorer>> = panes.into_iter().cloned().collect();
+        let before = std::mem::replace(
+            &mut self.panes_drawn,
+            now.iter().map(Entity::downgrade).collect(),
+        );
+        for view in before.iter().filter_map(gpui::WeakEntity::upgrade) {
+            if !now.contains(&view) && self.locate(&view).is_some() {
+                view.update(cx, |e, cx| e.set_tab_behind(true, cx));
+            }
+        }
+        for view in now {
+            view.update(cx, |e, cx| e.set_tab_behind(false, cx));
+        }
     }
 
     /// The divider between the panes moved: they share the space left along the split axis at
