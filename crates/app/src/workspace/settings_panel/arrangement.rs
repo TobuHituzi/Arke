@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Settings › Appearance › Layout: the way back to the layout editor and to the built-in
 //! arrangement from a place that can't be hidden. "Edit layout" leaves the page and opens the
 //! editor, "Reset layout" puts the whole arrangement back at once with an "Undo" line under the
@@ -7,7 +11,7 @@
 use gpui::{AnyElement, ClickEvent, Context, SharedString, Window, div, prelude::*};
 use rust_i18n::t;
 
-use super::rows::{icon_col, set, sub_row, sub_row_with, switch, two_controls};
+use super::rows::{set, sub_row, sub_row_with, switch, two_controls, under_title};
 use super::{Page, SettingsEvent, SettingsPanel};
 use crate::a11y::A11yExt as _;
 use crate::components::Button;
@@ -44,7 +48,7 @@ pub(super) fn layout_row(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEl
         .collect();
     let heading = (!hidden.is_empty()).then(|| {
         div()
-            .pl(indent())
+            .pl(under_title())
             .pr(theme::s_16())
             .pb(theme::s_8())
             .text_size(theme::fs_12())
@@ -62,7 +66,7 @@ pub(super) fn layout_row(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEl
         Item::Preview,
     ];
     let pane_bar_heading = div()
-        .pl(indent())
+        .pl(under_title())
         .pr(theme::s_16())
         .pt(theme::density_px(6., 10., 12.))
         .pb(theme::density_px(2., 4., 4.))
@@ -71,10 +75,24 @@ pub(super) fn layout_row(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEl
         .child(SharedString::from(t!("settings.pane_bar_buttons").into_owned()));
     let pane_bar_toggles = pane_bar_items.into_iter().map(|item| {
         let on = !layout::is_hidden(item, p.s);
-        let control = switch(item.key(), on, move |st| {
-            let hidden = layout::is_hidden(item, st);
-            layout::set_hidden(st, item, !hidden);
-        });
+        let control = switch(
+            match item {
+                Item::Paste => "pane-bar-paste",
+                Item::NewFolder => "pane-bar-new-folder",
+                Item::Peer => "pane-bar-peer",
+                Item::Sort => "pane-bar-sort",
+                Item::View => "pane-bar-view",
+                Item::Sync => "pane-bar-sync",
+                Item::Compare => "pane-bar-compare",
+                Item::Preview => "pane-bar-preview",
+                _ => item.key(),
+            },
+            on,
+            move |st| {
+                let hidden = layout::is_hidden(item, st);
+                layout::set_hidden(st, item, !hidden);
+            },
+        );
         sub_row(item.name(), control)
     });
     let shown = hidden.into_iter().enumerate().map(|(ix, item)| {
@@ -103,11 +121,6 @@ pub(super) fn layout_row(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEl
         .into_any_element()
 }
 
-/// Where a line under the row's title starts: lined up with the title.
-fn indent() -> gpui::Pixels {
-    theme::s_16() + icon_col() + theme::s_16()
-}
-
 /// "Layout reset" with its "Undo".
 fn undo_line(panel: &SettingsPanel, cx: &mut Context<SettingsPanel>) -> AnyElement {
     let text = SharedString::from(t!("settings.layout_reset_done").into_owned());
@@ -115,7 +128,7 @@ fn undo_line(panel: &SettingsPanel, cx: &mut Context<SettingsPanel>) -> AnyEleme
         .id("settings-layout-undo-note")
         // Read out as it appears.
         .a11y_live(gpui::Role::Status, text.clone())
-        .pl(indent())
+        .pl(under_title())
         .pr(theme::s_16())
         .pb(theme::s_12())
         .flex()

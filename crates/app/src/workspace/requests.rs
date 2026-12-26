@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What other programs ask of this window: folders opened here, with the marks "Open folders in
 //! Arke" leaves on them (#285), the integration API (`api.rs`), and searches from the command
 //! line or the global hotkey.
@@ -209,15 +213,22 @@ impl Workspace {
     fn api_input<'a>(&'a self, cx: &'a App) -> crate::api::WindowInput<'a> {
         use crate::api::{Page, PaneGroupInput, PaneInput, WindowInput};
         use crate::assets::Icon;
-        let pane_input = |tab: &'a super::Tab| PaneInput {
-            explorer: tab.view.read(cx),
-            page: self
-                .page_icon(tab.view.entity_id())
-                .map(|icon| match icon {
-                    Icon::KfHome => Page::Home,
-                    Icon::Trash => Page::RecycleBin,
-                    _ => Page::Other,
-                }),
+        let pane_input = |tab: &'a super::Tab| {
+            let explorer = tab.view.read(cx);
+            PaneInput {
+                explorer,
+                page: self
+                    .page_icon(tab.view.entity_id())
+                    .map(|icon| match icon {
+                        Icon::KfHome => Page::Home,
+                        Icon::Trash => Page::RecycleBin,
+                        _ => Page::Other,
+                    }),
+                rename: explorer
+                    .renaming
+                    .as_ref()
+                    .map(|r| (r.input.read(cx), r.hidden_ext.as_str())),
+            }
         };
         WindowInput {
             panes: self
@@ -285,6 +296,13 @@ impl Workspace {
         self.focus_active(window, cx);
         let action = command.action();
         window.defer(cx, move |window, cx| window.dispatch_action(action, cx));
+    }
+
+    /// The integration API's `rename_text` (`api.rs`): what the active pane's rename box holds,
+    /// if it is still open.
+    pub(crate) fn api_rename_text(&self, text: String, caret: usize, cx: &mut App) {
+        self.active_view()
+            .update(cx, |e, cx| e.set_rename_text(text, caret, cx));
     }
 
     /// `arke.exe --search <text>`: the active pane searches the whole computer for `text`.

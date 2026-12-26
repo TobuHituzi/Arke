@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Moving a tab to another window — disabled in this model: a tab dragged out of the window
 //! and let go outside cancels the drag (the tabs go back to where they started, as on Esc).
 //! The pieces that remain are the layout cache the strips record into, and the single-tab
@@ -6,32 +10,30 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 
-use arke_core::History;
 use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, MouseButton, MouseUpEvent, Pixels, Point, Styled,
     Window, canvas, point, prelude::*, px,
 };
 
 use super::Workspace;
+use super::tabs::KeptPane;
 use crate::explorer::Explorer;
 
-/// A tab on its way to another window: its folder and history, and how it was set up.
+/// A tab on its way to another window: what it kept, and how it was set up.
 pub(crate) struct MovedTab {
-    path: PathBuf,
-    history: History,
+    pane: KeptPane,
     pinned: bool,
     /// The name a pinned tab was given.
     name: Option<String>,
-    home: bool,
 }
 
 impl MovedTab {
     /// The folder it opens on.
     pub(crate) fn first_folder(&self) -> Option<&Path> {
-        Some(&self.path)
+        Some(&self.pane.path)
     }
 }
 
@@ -44,6 +46,10 @@ pub(super) enum AreaPart {
     ListEnd,
     /// A pane's horizontal tab strip (by pane side).
     Strip(usize),
+    /// The right side's strip, as upstream v0.15.0 names it; kept so callers using that
+    /// name still compile. This model records [`AreaPart::Strip`]`(1)` for the right pane.
+    #[allow(dead_code)]
+    RightStrip,
 }
 
 /// Where each tab and the tab area were drawn in the last frame, in window coordinates.
@@ -200,6 +206,13 @@ impl Workspace {
         insert_index(&slots, local, true)
     }
 
+    /// Where a tab let go at `local`, over pane `side`'s strip, goes among its tabs.
+    /// (Upstream v0.15.0's `strip_index`, with the pane side in place of its right flag.)
+    #[allow(dead_code)]
+    pub(super) fn strip_index(&self, side: usize, local: Point<Pixels>) -> usize {
+        self.drop_index_in_pane(side, local)
+    }
+
     /// Records where a part of the tab area is drawn (inside it; it must be `relative`).
     pub(super) fn tab_area_recorder(&self, part: AreaPart) -> AnyElement {
         area_recorder(&self.tab_layout, part)
@@ -265,18 +278,21 @@ impl Workspace {
     )]
     pub(super) fn adopt_tab(
         &mut self,
-        moved: MovedTab,
+        mut moved: MovedTab,
         at: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.shelf_is_there(std::slice::from_mut(&mut moved.pane), window, cx) {
+            return;
+        }
         let side = self.focused;
         let at = if moved.pinned {
             at.min(self.panes[side].pinned_count())
         } else {
             at
         };
-        let ix = self.insert_tab(side, moved.path.clone(), at, true, window, cx);
+        let ix = self.insert_tab(side, moved.pane.path.clone(), at, true, window, cx);
         if moved.pinned
             && let Some(tab) = self.panes[side].tabs.get_mut(ix)
         {
@@ -302,8 +318,8 @@ impl Workspace {
         self.apply_moved(0, 0, moved, window, cx);
     }
 
-    /// Gives tab `(side, ix)` (open on the moved tab's folder) its history, and Home on top if
-    /// it was there.
+    /// Gives tab `(side, ix)` (open on the moved tab's folder) what it kept: its history, its
+    /// page, the shelf's list or its search.
     fn apply_moved(
         &mut self,
         side: usize,
@@ -312,21 +328,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(tab) = self.panes[side].tabs.get(ix) else {
+        let Some(id) = self.panes[side].tabs.get(ix).map(|t| t.id) else {
             return;
         };
-        let view = tab.view.clone();
-        view.update(cx, |e, cx| {
-            e.history = moved.history;
-            cx.notify();
-        });
         self.focused = side;
         self.panes[side].active = ix;
-        if moved.home {
-            view.update(cx, |e, _| e.set_page(Some(arke_core::NavPage::Home)));
-            self.open_home_fresh(false, false, window, cx);
-        }
+        self.restore_pane(side, ix, moved.pane, true, window, cx);
+        self.focused = side;
+        self.panes[side].active = ix;
         self.focus_active(window, cx);
+        self.note_kept_histories(&[id], cx);
         cx.notify();
     }
 }

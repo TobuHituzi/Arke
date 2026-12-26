@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! A window's start: the last session's tabs and the start location, once settings are read.
 
 use std::path::Path;
@@ -18,22 +22,22 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let groups = session.pane_groups();
+        let groups = pane_groups_of(session);
         let shown = session
             .workspace
             .as_ref()
-            .map(|w| (w.name.clone(), session.migrated_workspace_indices(w)));
+            .map(|w| (w.name.clone(), crate::saved_workspaces::session_workspace_indices(session, w)));
         let ids = self.restore_groups(&groups, true, window, cx);
         self.restore_shown_workspace(shown.as_ref(), &ids, None);
-        self.ratio = session.migrated_ratio().clamp(0.2, 0.8);
+        self.ratio = crate::saved_workspaces::session_ratio(session).clamp(0.2, 0.8);
         self.restore_orientation(session, cx);
-        self.synced = session.migrated_synced();
-        let actives = session.group_actives();
+        self.synced = crate::saved_workspaces::session_synced(session);
+        let actives = crate::saved_workspaces::session_actives(session);
         for side in 0..2 {
             let len = self.panes[side].tabs.len();
             self.panes[side].active = actives[side].min(len.saturating_sub(1));
         }
-        self.focused = session.migrated_focused().min(1);
+        self.focused = crate::saved_workspaces::session_focused(session).min(1);
         self.keep_pins_first();
         self.focus_active(window, cx);
         cx.notify();
@@ -63,19 +67,24 @@ impl Workspace {
             .read(cx)
             .display_path()
             .map(Path::to_path_buf);
-        // The folder asked for is open already: no second tab of it.
-        let mut groups = session.pane_groups();
+        // The folder asked for is open already: no second tab of it, except for one that was
+        // left showing a search there, or the shelf's list.
+        let mut groups = pane_groups_of(session);
         let mut shown = session
             .workspace
             .as_ref()
-            .map(|w| (w.name.clone(), session.migrated_workspace_indices(w)));
+            .map(|w| (w.name.clone(), crate::saved_workspaces::session_workspace_indices(session, w)));
         // The tab open now, when it stands for a tab of the session's workspace.
         let mut kept_in_workspace = None;
         if let Some(path) = showing {
             for side in 0..2 {
                 // The tab open now stands for the removed one (in the focused pane), and
                 // `restore_groups` tops up the other pane if this empties it.
-                let Some(ix) = groups[side].iter().position(|t| t.path == path) else {
+                let Some(ix) = groups[side].iter().position(|t| {
+                    t.path == path
+                        && crate::saved_workspaces::tab_search(t).is_none()
+                        && t.page != Some(crate::settings::SessionPage::Shelf)
+                }) else {
                     continue;
                 };
                 let saved = groups[side].remove(ix);
@@ -115,7 +124,7 @@ impl Workspace {
     /// The workspace name the last session showed comes back with the tabs that came from it
     /// (#269). `ids` are the restored tabs per pane by index; `kept` a tab open before that
     /// stands for one of them.
-    fn restore_shown_workspace(
+    pub(super) fn restore_shown_workspace(
         &mut self,
         shown: Option<&(String, [Vec<usize>; 2])>,
         ids: &[Vec<Option<u64>>; 2],
@@ -141,7 +150,7 @@ impl Workspace {
     /// `reuse_first` (it is open on that folder already), else all are new tabs before the ones
     /// open now. A group left empty gets a tab on the other group's first folder. Returns the
     /// ids made, per pane by index.
-    fn restore_groups(
+    pub(super) fn restore_groups(
         &mut self,
         groups: &[Vec<crate::settings::SessionTabV2>; 2],
         reuse_first: bool,
@@ -166,6 +175,17 @@ impl Workspace {
                 if let Some(tab) = self.panes[side].tabs.get_mut(tab_ix) {
                     tab.pinned = saved.pinned;
                     tab.name = saved.name.clone().filter(|_| saved.pinned);
+                    // What it was searched for comes back with it (#1174); nothing runs until
+                    // the tab is shown.
+                    if let Some(search) = crate::saved_workspaces::tab_search(saved) {
+                        tab.view.update(cx, |e, cx| e.keep_search(search, cx));
+                    }
+                    // The folders that were expanded in its list open again once it is listed
+                    // (#760); only a saved workspace has them.
+                    if !saved.expanded.is_empty() {
+                        let (path, names) = (saved.path.clone(), saved.expanded.clone());
+                        tab.view.update(cx, |e, _| e.restore_expanded(path, &names));
+                    }
                 }
                 ids[side].push(self.panes[side].tabs.get(tab_ix).map(|t| t.id));
                 // Home and the singleton pages come back as they were left, in their tab.
@@ -186,6 +206,10 @@ impl Workspace {
                         }) {
                             self.note_navigation(view.entity_id(), cx);
                         }
+                    }
+                    Some(crate::settings::SessionPage::Shelf) => {
+                        let view = self.active_view().clone();
+                        view.update(cx, crate::explorer::Explorer::show_shelf_items);
                     }
                     None => {}
                 }
@@ -208,13 +232,25 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.startup == Startup::Done {
+        if self.startup == Startup::Done || !store.read(cx).loaded {
             return;
         }
+        // Upstream splits a one-sided window here when the last one had two sides. The fork's
+        // window always has its two panes, so there is nothing to split; the flag is only
+        // consumed. (`last_window_split` still says whether both panes held tabs.)
+        let _ = std::mem::take(&mut self.split_at_start);
+        self.start_as_set(store, window, cx);
+    }
+
+    /// Goes where the settings say a window starts. `true` when it took the tabs of a window of
+    /// the last session, which are as they were left.
+    fn start_as_set(
+        &mut self,
+        store: &Entity<SettingsStore>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let store = store.read(cx);
-        if !store.loaded {
-            return;
-        }
         let startup = std::mem::replace(&mut self.startup, Startup::Done);
         let start = crate::update::start_location(store.settings.start_location);
         crate::update::start_handled();
@@ -228,20 +264,20 @@ impl Workspace {
             // Opened on a folder before the settings were read: the last session comes back
             // around it, as when they are read in time (`open_explorer_window`).
             if other_explorer_windows(cx) {
-                return;
+                return false;
             }
+            let single_window = store.settings.single_window;
             if start != crate::settings::StartLocation::LastSession {
                 // Only the pinned tabs come back, in front of the folder asked for.
                 let pinned = last.last_pinned_tabs(store.settings.pane_orientation);
                 if pinned.panes.iter().any(|g| !g.tabs.is_empty()) {
                     self.restore_session_before(&pinned, window, cx);
                 }
-                return;
+                return false;
             }
             let others = last.last_windows();
-            let single_window = store.settings.single_window;
             if others.is_empty() {
-                return;
+                return false;
             }
             // This window takes the one used last, with the folder in front.
             let took = single_window.then_some(0);
@@ -255,7 +291,7 @@ impl Workspace {
                     crate::app_windows::open_session_windows(cx, &services, others, took, handle);
                 });
             }
-            return;
+            return single_window;
         }
         // Pinned tabs come back whatever the start location is; with the last tabs they are part
         // of the session, and another open window has them already.
@@ -263,14 +299,18 @@ impl Workspace {
         if start != crate::settings::StartLocation::LastSession && !other_explorer_windows(cx) {
             pinned = Some(last.last_pinned_tabs(store.settings.pane_orientation))
                 .filter(|s| s.panes.iter().any(|g| !g.tabs.is_empty()));
+            pinned = self.go_to_start_workspace(&[], pinned, cx);
         }
         match start {
             crate::settings::StartLocation::Home => {}
             crate::settings::StartLocation::HomePage => self.open_home_as(false, true, window, cx),
-            crate::settings::StartLocation::LastFolder => {
-                if let Some(last) = store.last_session_folder.clone() {
+            crate::settings::StartLocation::LastFolder | crate::settings::StartLocation::Folder => {
+                let folder = store
+                    .settings
+                    .start_path(start, store.last_session_folder.as_ref());
+                if let Some(folder) = folder {
                     self.active_view()
-                        .update(cx, |v, cx| v.navigate(last, NavKind::New, cx));
+                        .update(cx, |v, cx| v.navigate(folder, NavKind::New, cx));
                 }
             }
             crate::settings::StartLocation::LastSession => {
@@ -278,13 +318,14 @@ impl Workspace {
                 // duplicate them): a new window starts on Home instead (#178).
                 if other_explorer_windows(cx) {
                     self.open_home_as(false, true, window, cx);
-                    return;
+                    return false;
                 }
                 // This window takes the first in the taskbar; the others open beside it (#1730).
                 let others = last.last_windows();
                 let took = crate::settings::SessionWindow::first_in_taskbar(&others);
+                self.go_to_start_workspace(&others, None, cx);
                 let Some(first) = others.get(took).and_then(|w| w.first_folder()).cloned() else {
-                    return;
+                    return false;
                 };
                 self.active_view()
                     .update(cx, |v, cx| v.navigate(first, NavKind::New, cx));
@@ -299,6 +340,7 @@ impl Workspace {
                         );
                     });
                 }
+                return true;
             }
         }
         // The start tab is in place (Home page, last folder...): the pinned tabs go in front of it
@@ -306,6 +348,7 @@ impl Workspace {
         if let Some(pinned) = pinned {
             self.restore_session_before(&pinned, window, cx);
         }
+        false
     }
 
     /// Where the only window goes once the settings are read: to the place of the session's window
@@ -392,6 +435,18 @@ impl Workspace {
         let view = self.active_view().clone();
         view.update(cx, |pane, _| pane.time_start(clock));
     }
+}
+
+/// `session`'s tabs as the two pane groups, keeping what a pre-v3 session holds (its tabs'
+/// searches, and which side each was on) that `Session::pane_groups` would drop.
+fn pane_groups_of(
+    session: &crate::settings::Session,
+) -> [Vec<crate::settings::SessionTabV2>; 2] {
+    let panes = crate::saved_workspaces::session_panes(session);
+    [
+        panes.first().map_or_else(Vec::new, |g| g.tabs.clone()),
+        panes.get(1).map_or_else(Vec::new, |g| g.tabs.clone()),
+    ]
 }
 
 /// Whether another Arke window is open besides this one. Menus open in windows of their own

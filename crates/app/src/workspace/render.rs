@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Drawing the window: the frame with the sidebar column, the page or the panes, the overlays over
 //! them, and the tabs on top.
 
@@ -7,15 +11,26 @@ use gpui::{
 };
 use rust_i18n::t;
 
+use super::sidebar::SidebarAction;
 use super::tooltips::note_menu_open;
 use super::{
-    CompareFolders, DuplicateTab, GoHome, OpenPalette, OpenSetupGuide, OpenTerminal,
-    OpenWorkspaces, SelectDifferences, ToggleSyncBrowsing, Workspace, drag_area,
-    strip_drag_area, tabmove, tabstrip, update_page,
+    ClearShelf, CompareFolders, DuplicateTab, GoHome, OpenPalette, OpenSetupGuide,
+    OpenTerminal, OpenWorkspaces, SameFolderInOtherPane, SelectDifferences, ShelfCopyHere,
+    ShelfMoveHere, SwapPanes, ToggleSplit, ToggleSyncBrowsing, Workspace, drag_area,
+    strip_drag_area, tabmove, tabstrip,
 };
 use crate::a11y::A11yExt as _;
-use crate::settings::PaneOrientation;
+use crate::settings::{PaneOrientation, SettingsStore};
 use crate::theme::{self, UiFont as _};
+use crate::workspace::TooltipBelowExt as _;
+
+/// The space above the Ctrl+T palette, which it takes back in a window too short for both.
+fn above_palette() -> gpui::Div {
+    div()
+        .h(crate::theme::scaled_px(96.))
+        .min_h(theme::s_8())
+        .flex_shrink(1.)
+}
 
 impl Render for Workspace {
     #[expect(
@@ -32,6 +47,10 @@ impl Render for Workspace {
         self.last_viewport_width = viewport.width;
         self.last_viewport_height = viewport.height;
         self.orientation = Self::settings_orientation(cx);
+        // A resize did this already; the scale and the sidebar's width change it too.
+        if self.squeeze_sidebar(window, cx) {
+            cx.defer_in(window, Self::focus_active);
+        }
         self.sync_window_title(window, cx);
         self.publish_api_state(window, cx);
         self.drop_stale_menu();
@@ -45,7 +64,12 @@ impl Render for Workspace {
         // which has to hold it now, or nothing does (#795).
         {
             let sidebar = self.sidebar.read(cx);
-            sidebar.keys.focused.set(sidebar.focus.is_focused(window));
+            let focused = sidebar.focus.is_focused(window);
+            sidebar.keys.focused.set(focused);
+            // The keyboard left the sidebar that "Show shelf" opened over the content.
+            if !focused && sidebar.peek.held_for_keys() {
+                cx.defer_in(window, |this, _, cx| this.end_rename_peek(cx));
+            }
         }
         // The settings dropdown's list shown last frame draws again after this one: with the rows
         // the page draws now, or not at all once its dropdown (or the page) closed, and its window
@@ -78,17 +102,28 @@ impl Render for Workspace {
         self.welcome_follow_navigation(cx);
         // Once the pages followed the navigation: what the tab shows now is settled.
         self.keys_follow_content(window, cx);
+        self.run_kept_searches(cx);
         let questions = self.render_covered_questions(window, cx);
         Self::whats_new_on_startup(window, cx);
         Self::welcome_on_startup(window, cx);
+        self.sync_shown_workspace(window, cx);
         self.save_session_if_changed(window, cx);
         self.refresh_compare(cx);
         let horizontal = Self::horizontal_tabs(cx);
         // The tabs on top and every section hidden: the sidebar has nothing to show, and its
         // column goes (the layout editor brings it back while open, the hidden ones faded).
-        let gone = horizontal && self.edit.is_none() && !theme::sidebar_collapsed() && {
+        let by_hand = SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .sidebar_collapsed;
+        let gone = horizontal && self.edit.is_none() && !by_hand && {
             let runs = super::sidebar::SectionRuns::of(true, cx);
-            !runs.sticky_home && !runs.above_drawn && !runs.below_drawn
+            // Its bottom row stays for the Shelf and the Recycle Bin. With neither, Settings and
+            // the workspaces go to the title row (`window_lead`).
+            !runs.sticky_home
+                && !runs.above_drawn
+                && !runs.below_drawn
+                && super::sidebar::Sidebar::foot_items(cx).is_empty()
         };
         if theme::set_sidebar_gone(gone) {
             for group in &self.panes {
@@ -148,6 +183,21 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::edit_layout))
             .on_action(cx.listener(Self::read_status_line))
+            .on_action(cx.listener(Self::show_shelf))
+            .on_action(cx.listener(|this, _: &ShelfCopyHere, _, cx| {
+                this.shelf_command(&SidebarAction::ShelfToHere { is_move: false }, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShelfMoveHere, _, cx| {
+                this.shelf_command(&SidebarAction::ShelfToHere { is_move: true }, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ClearShelf, _, cx| {
+                this.shelf_command(&SidebarAction::ShelfClear, cx);
+            }))
+            .on_action(cx.listener(Self::sidebar_toggle_row))
+            .on_action(cx.listener(Self::sidebar_extend_up))
+            .on_action(cx.listener(Self::sidebar_extend_down))
+            .on_action(cx.listener(Self::sidebar_select_all))
+            .on_action(cx.listener(Self::sidebar_take_off))
             .on_action(cx.listener(Self::focus_next_region))
             .on_action(cx.listener(Self::focus_prev_region))
             .on_action(cx.listener(Self::focus_next_stop))
@@ -162,6 +212,15 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::reopen_closed_tab))
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(Self::prev_tab))
+            .on_action(cx.listener(|this, _: &ToggleSplit, window, cx| {
+                this.toggle_split_here(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SwapPanes, window, cx| {
+                this.swap_sides(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SameFolderInOtherPane, window, cx| {
+                this.same_folder_beside(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleSyncBrowsing, _, cx| {
                 this.toggle_sync(cx);
             }))
@@ -174,6 +233,8 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &OpenWorkspaces, window, cx| {
                 this.open_workspaces(window, cx);
             }))
+            .on_action(cx.listener(Self::toggle_takeover))
+            .on_action(|_: &super::Quit, _, cx| crate::tray::quit(cx))
             .on_action(cx.listener(|this, _: &OpenSetupGuide, window, cx| {
                 this.open_welcome(false, None, window, cx);
             }))
@@ -376,13 +437,18 @@ impl Render for Workspace {
             .children(sidebar_menu)
             .children(place_menu)
             .children(questions)
-            .children(self.render_welcome_tip(cx))
-            .children(update_page::update_notice(cx))
-            .children(self.render_updated_notice(cx))
+            // One note at a time in the corner.
+            .map(|d| match Self::render_unsaved_note(cx) {
+                Some(note) => d.child(note),
+                None => d
+                    .children(self.render_welcome_tip(cx))
+                    .children(self.render_update_notice(cx))
+                    .children(self.render_updated_notice(cx)),
+            })
             .children(self.render_recycle_ask())
             .children(self.dialogs.net())
             .children(self.dialogs.archive_password())
-            .children(self.saved.panel())
+            .children(self.saved.card())
             .children(self.palette.open.as_ref().map(|(palette, _)| {
                 // Ctrl+T: clicking the backdrop closes it.
                 let veil = div()
@@ -392,7 +458,6 @@ impl Render for Workspace {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .pt(crate::theme::scaled_px(96.))
                     // A light scrim over the whole window (sidebar and title bar too), like
                     // Quick Look; it occludes so the list underneath shows no hover.
                     .occlude()
@@ -403,6 +468,7 @@ impl Render for Workspace {
                             this.dismiss_palette(window, cx);
                         }),
                     )
+                    .child(above_palette())
                     // Ctrl+T panel slides down and fades in (with the veil).
                     .child(crate::motion::appear(
                         div().child(palette.clone()),
@@ -425,8 +491,8 @@ impl Render for Workspace {
                                 .flex()
                                 .flex_col()
                                 .items_center()
-                                .pt(crate::theme::scaled_px(96.))
                                 .bg(theme::scrim())
+                                .child(above_palette())
                                 .child(crate::motion::inert(div().child(ghost.value.clone()))),
                             ghost.id("palette-leave"),
                             crate::motion::exit(),
@@ -555,6 +621,17 @@ impl Workspace {
 }
 
 impl Workspace {
+    /// Tabs on top: each pane draws its own strip in its column (`pane_column` in
+    /// `panes.rs`), so there is no strip under the title row to add here. Kept, returning
+    /// `None`, for the pages that ask for one.
+    pub(super) fn tab_strip_under_bar(
+        &self,
+        _window: &Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        None
+    }
+
     /// While tabs closed with the mouse keep their widths (#488): watches the window's pointer
     /// and lets them go once it is off the strip. The tabs over the strip take its hover, so the
     /// strip's own hover can't tell.
@@ -581,7 +658,8 @@ impl Workspace {
     /// The tabs on top: in a row of their own under the title row, with "+", the drag area, the
     /// Workspaces button and the tab layout button; or (`in_title`) just the tabs, for the title
     /// row that has the rest (`title_bar.rs`), where they shrink further before the "All tabs"
-    /// list takes over from the scroll buttons.
+    /// list takes over from the scroll buttons. `part` is which strip: with two sides each has
+    /// one, the left one without what the window has once (the Workspaces and layout buttons).
     #[expect(
         clippy::too_many_lines,
         reason = "the strip's parts left to right, as on screen"
@@ -595,9 +673,7 @@ impl Workspace {
     ) -> AnyElement {
         // The active tab's highlight travels to the new one when it changes (#605).
         let active = Some(self.panes[side].active_tab().id);
-        if side == self.focused {
-            self.sidebar.read(cx).tabs_glide.target(active.as_ref());
-        }
+        self.sidebar.read(cx).tabs_glide[side].target(active.as_ref());
         // Row index into the sidebar snapshot (both panes, left then right).
         let offset = (side == 1).then(|| self.panes[0].tabs.len()).unwrap_or(0);
         let gap = theme::s_4();
@@ -634,22 +710,38 @@ impl Workspace {
         let row_elems: Vec<AnyElement> = rows
             .iter()
             .map(|row| {
+                let last = row.len().saturating_sub(1);
                 let tabs: Vec<AnyElement> = row
                     .iter()
-                    .filter_map(|&width| {
+                    .enumerate()
+                    .filter_map(|(pos, &width)| {
                         let ix = tab_ix;
                         tab_ix += 1;
                         let tab = self.panes[side].tabs.get(ix)?;
                         let pinned = tab.pinned;
                         let strip_close = self.strip_close_shown(side, ix);
+                        let id = tab.id;
+                        // The gap after a tab is the tab's own (`tab_gap_space`), so the
+                        // wrapper carries it instead of the row's flex gap.
+                        let after = if pos == last { gpui::Pixels::ZERO } else { gap };
                         Some(
                             div()
+                                .relative()
                                 .when(pinned, |d| d.flex_none())
-                                .w(width)
+                                .w(width + after)
                                 .flex_none()
-                                .child(self.sidebar.update(cx, |s, cx| {
-                                    s.render_tab(offset + ix, strip_close, cx)
-                                }))
+                                .child(
+                                    div().w(width).child(self.sidebar.update(cx, |s, cx| {
+                                        s.render_tab(offset + ix, strip_close, cx)
+                                    })),
+                                )
+                                .when(pos != last, |d| {
+                                    d.child(
+                                        self.sidebar
+                                            .read(cx)
+                                            .tab_gap_space(offset + ix, id, gap),
+                                    )
+                                })
                                 .into_any_element(),
                         )
                     })
@@ -657,7 +749,6 @@ impl Workspace {
                 div()
                     .flex()
                     .items_center()
-                    .gap(gap)
                     .min_w_0()
                     .children(tabs)
                     .into_any_element()
@@ -672,7 +763,7 @@ impl Workspace {
             .debug_selector(move || format!("tab-strip-{side}"))
             .relative()
             .child(self.tab_area_recorder(tabmove::AreaPart::Strip(side)))
-            .a11y(gpui::Role::TabList, self.tabs_label(cx))
+            .a11y(gpui::Role::TabList, self.strip_label(side, cx))
             .on_drop(cx.listener(move |this, dragged: &super::DraggedTab, window, cx| {
                 this.drop_tab_on_strip(side, dragged, window, cx);
             }))
@@ -697,9 +788,7 @@ impl Workspace {
                     .flex_none()
             });
         strip
-            .when(side == self.focused, |d| {
-                d.child(self.sidebar.read(cx).tabs_glide.layer(scroll.clone()))
-            })
+            .child(self.sidebar.read(cx).tabs_glide[side].layer(scroll.clone()))
             .child(
                 div()
                     .id(("tab-strip-tabs", side))
@@ -747,14 +836,17 @@ impl Workspace {
         edges: tabstrip::StripEdges,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let (name, command) = super::palette_overlay::new_tab_button_hint(cx);
+        let tip = crate::commands::with_key(&name, command, cx);
         let mut end = vec![
             div()
                 .id(("strip-new-tab", side))
                 .debug_selector(|| "strip-new-tab".to_owned())
-                .a11y_button(t!("sidebar.new_tab"))
-                .when_some(crate::commands::key_now("go_to_folder", cx), |d, key| {
+                .a11y_button(name)
+                .when_some(crate::commands::key_now(command, cx), |d, key| {
                     d.aria_keyshortcuts(key)
                 })
+                .tooltip_below(tip)
                 .size(theme::h_ctl())
                 .flex()
                 .flex_none()
@@ -795,5 +887,27 @@ impl Workspace {
         // After the tabs, so it reads their layout of this frame.
         end.push(self.strip_watch(side, edges));
         end
+    }
+
+    /// "+" of a pane's strip: a new tab in that pane, as Ctrl+T there.
+    pub(super) fn new_tab_on(
+        &mut self,
+        side: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.activate_side(side, window, cx);
+        self.open_palette(&OpenPalette, window, cx);
+    }
+
+    /// What a pane's strip is called for a screen reader: which side's it is.
+    fn strip_label(&self, side: usize, cx: &mut Context<Self>) -> String {
+        let label = self.tabs_label(cx);
+        let side = if side == 1 {
+            t!("split.right_side")
+        } else {
+            t!("split.left_side")
+        };
+        crate::a11y::item_label(&label, &[side.into_owned()])
     }
 }

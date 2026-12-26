@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The two fixed panes: opening in the other pane, moving a tab between panes, each pane's
 //! layout info (`PaneInfo`), the divider between them and their shared preview.
 
@@ -78,6 +82,44 @@ impl Workspace {
         let other = 1 - from_side.min(1);
         let ix = self.panes[other].active;
         self.close_tab_keep_window(other, ix, window, cx);
+    }
+
+    /// The split button's command, for the pane in use. Both panes always exist, so it closes
+    /// the other pane's active tab (see [`Self::close_other_pane_tab`]); a page over the
+    /// focused pane (other than Home) has no button and nothing to toggle.
+    pub(super) fn toggle_split_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.page_shown(self.focused) || self.home_open(self.focused) {
+            self.close_other_pane_tab(self.focused, window, cx);
+        }
+    }
+
+    /// The other pane goes to the folder of the one in use, which stays in use.
+    pub(super) fn same_folder_beside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page_shown(self.focused) {
+            return;
+        }
+        let here = self.focused;
+        let Some(folder) = self
+            .active_view()
+            .read(cx)
+            .display_path()
+            .map(Path::to_path_buf)
+        else {
+            return;
+        };
+        self.open_in_other_pane(here, folder, window, cx);
+        self.activate_side(here, window, cx);
+    }
+
+    /// Dual pane: the left pane goes to the right and the right one to the left, each keeping
+    /// its width (the ratio flips with them) and its tab strip's state.
+    pub(super) fn swap_sides(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.panes.swap(0, 1);
+        self.strip.swap(0, 1);
+        self.focused = 1 - self.focused;
+        self.ratio = 1. - self.ratio;
+        self.focus_active(window, cx);
+        cx.notify();
     }
 
     /// Moves tab `(from_side, from_ix)` into pane `to_side` at `to_ix` (clamped to its side of
@@ -169,6 +211,7 @@ impl Workspace {
             let tab = self.panes[side].active_tab();
             let info = PaneInfo {
                 split: true,
+                beside: true,
                 active: side == self.focused,
                 peer: if self.home_open(1 - side) {
                     None
@@ -196,6 +239,23 @@ impl Workspace {
         }
         self.shared_preview = shared;
         self.note_panes_drawn(cx);
+    }
+
+    /// The left pane's share of the width: the divider's place, but with room for both panes in
+    /// a window that got narrower since.
+    pub(super) fn drawn_ratio(&self) -> f32 {
+        let ratio = self.ratio;
+        let least = (pane_min() / self.panes_width_hint()).clamp(0., 0.5);
+        ratio.clamp(least, 1. - least)
+    }
+
+    /// How far from the content's left edge the two panes meet: the ratio applies to what the
+    /// shared preview leaves.
+    pub(super) fn divider_at(&self) -> gpui::Pixels {
+        let reserve = self
+            .shared_preview
+            .map_or(px(0.), crate::explorer::SharedPreview::reserve);
+        (self.panes_width_hint() - reserve) * self.drawn_ratio()
     }
 
     /// Tells the panes that came to the front since the last frame, and the ones now behind

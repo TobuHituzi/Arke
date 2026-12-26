@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What a pane asks of its window: its events, signing in to network and remote folders, and a
 //! path bar folder's menu.
 
@@ -184,6 +188,9 @@ impl Workspace {
             }
             ExplorerEvent::OpenInSplit { path } => {
                 self.open_in_other_pane(side, path.clone(), window, cx);
+            }
+            ExplorerEvent::OpenBeside { folders } => {
+                self.open_beside(source, folders, window, cx);
             }
             ExplorerEvent::LockedNav { path, select } => {
                 self.open_child_tab((side, ix), path.clone(), true, window, cx);

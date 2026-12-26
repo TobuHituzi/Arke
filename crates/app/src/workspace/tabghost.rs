@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The dragged tab drawn beside the pointer once it leaves the window. Tear-off is disabled in
 //! this model (a tab released outside its window cancels the drag), so no ghost is ever shown;
 //! the type and its off-switch stay so the drag code paths that mention them remain small.

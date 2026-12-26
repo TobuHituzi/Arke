@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Arranging the window's regions in place (`layout.rs`, `workspace/arrange.rs`,
 //! `explorer/bar_layout.rs`): the pane bar's buttons and the sidebar's sections move with
 //! Shift+Alt and the arrows, the keyboard staying on them and screen readers told where they
@@ -147,7 +151,8 @@ fn shift_alt_moves_a_pane_bar_button_and_says_where(cx: &mut TestAppContext) {
         "drawn where it went"
     );
     assert!(keyboard_on(cx, "sel-delete"), "the keyboard stays on it");
-    assert!(told(cx, &crate::layout::moved_text(Item::Delete, 3, 5)));
+    // New folder stays with a selection (#2385), so it is one of the six.
+    assert!(told(cx, &crate::layout::moved_text(Item::Delete, 4, 6)));
 
     cx.simulate_keystrokes("alt-shift-home");
     settle(cx);
@@ -155,21 +160,21 @@ fn shift_alt_moves_a_pane_bar_button_and_says_where(cx: &mut TestAppContext) {
         actions_stored(cx),
         [
             "paste",
+            "delete",
             "new_folder",
             "peer",
-            "delete",
             "open",
             "cut",
             "copy",
             "rename"
         ]
     );
-    assert!(bounds(cx, "sel-delete").left() < bounds(cx, "sel-open").left());
-    assert!(told(cx, &crate::layout::moved_text(Item::Delete, 0, 5)));
+    assert!(bounds(cx, "sel-delete").left() < bounds(cx, "new-folder").left());
+    assert!(told(cx, &crate::layout::moved_text(Item::Delete, 0, 6)));
     // Already first: nothing moves.
     cx.simulate_keystrokes("alt-shift-left");
     settle(cx);
-    assert_eq!(actions_stored(cx)[3], "delete");
+    assert_eq!(actions_stored(cx)[1], "delete");
     // Up stays where it is.
     keyboard_to(cx, &view, "up");
     let before = current(cx).pane_bar_order;
@@ -223,8 +228,8 @@ fn a_hidden_button_comes_back_from_show_hidden_items(cx: &mut TestAppContext) {
 }
 
 /// Shift+Alt with Up on a section's heading moves the section among the ones shown: saved, the
-/// keyboard stays on the heading and a screen reader hears where it went. The tabs are a section
-/// too: moved above Network, Network is drawn below them.
+/// keyboard stays on the heading and a screen reader hears where it went. The tabs are not a
+/// section (they live in the pane bars), and the Shelf and Recycle Bin sit in the bottom row.
 #[gpui::test]
 fn shift_alt_moves_a_sidebar_section_and_says_where(cx: &mut TestAppContext) {
     let (ws, _view, cx) = open(cx);
@@ -247,22 +252,26 @@ fn shift_alt_moves_a_sidebar_section_and_says_where(cx: &mut TestAppContext) {
     walk_to(cx, "section-this-pc-header");
     cx.simulate_keystrokes("alt-shift-up");
     settle(cx);
-    // (The stored order still carries "tabs" last, from the built-in order; rendering
-    // ignores it now that the tabs are always on top, so the count told is 6, not 7.)
+    // (The stored order still carries the bottom row's and the tabs' names, from the built-in
+    // order; rendering puts the Shelf and Recycle Bin in the foot and the tabs in the pane bars,
+    // so the count told is 4.)
     assert_eq!(
         current(cx).sidebar_order,
         [
             "home",
+            "this_pc",
             "favorites",
             "recycle_bin",
-            "this_pc",
             "shelf",
             "network",
             "tabs"
         ]
     );
     assert_eq!(cursor(cx).as_deref(), Some("section-this-pc-header"));
-    assert!(told(cx, &crate::layout::moved_text(Item::ThisPc, 3, 6)));
+    // The Shelf and the Recycle Bin, in the bottom row, aren't among them; neither are the
+    // tabs, which live in the pane bars.
+    assert!(told(cx, &crate::layout::moved_text(Item::ThisPc, 1, 4)));
+    assert!(drawn(cx, "sidebar-foot") && current(cx).sidebar_foot.is_none());
     assert!(bounds(cx, "this-pc-header").top() < bounds(cx, "shelf-row").top());
     // Back down: the built-in order again, nothing stored.
     cx.simulate_keystrokes("alt-shift-down");

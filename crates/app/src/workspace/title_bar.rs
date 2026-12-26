@@ -1,7 +1,11 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The window's title row when the tab strip is placed in the title bar (tabs on top,
 //! `Settings::tab_strip_place`).
 //!
-//! Tabs in the title bar, the row reads, left to right: the Workspaces button, the tabs, "All tabs" once they don't fit, "+" right after them, the
+//! Tabs in the title bar, the row reads, left to right: the tabs, "All tabs" once they don't fit, "+" right after them, the
 //! empty drag area (what the tabs at their own widths leave, never narrower than
 //! [`tabstrip::drag_min`]), the button that moves the tabs to the sidebar, the operations button
 //! and the window buttons. The tab strip's own row goes away, and the search moves into each
@@ -9,8 +13,9 @@
 //! instead of on the row.
 //!
 //! - Too narrow for the tabs: they shrink to their icon ([`tabstrip::TITLE_TAB_MIN_W`]), then
-//!   the "All tabs" button lists them all. Narrower still, the Workspaces button and then "+"
-//!   go into that list too ([`tabstrip::title_fold`]), so the drag area keeps its room.
+//!   the "All tabs" button lists them all. Narrower still, "+" goes into that list too
+//!   ([`tabstrip::title_fold`]), so the drag area keeps its room. The Workspaces button stands
+//!   with the mark and Settings while the sidebar's column isn't drawn ([`Self::window_lead`]).
 //! - Every empty part of the row drags the window, and a double click there maximizes it (the
 //!   system's title bar, through the drag areas); right click opens the window menu.
 //!
@@ -50,17 +55,39 @@ impl Workspace {
         }
     }
 
+    /// The window buttons at the end of a page's own title row; none with the tabs in the title
+    /// bar, whose row has them.
+    pub(super) fn page_caption(window: &Window, cx: &App) -> Option<AnyElement> {
+        (!Self::tabs_in_title(cx))
+            .then(|| crate::explorer::caption_buttons(window).into_any_element())
+    }
+
+    /// The start of a page's own title row: the mark, Settings and the workspaces while the
+    /// sidebar's column isn't drawn ([`Self::window_lead`]).
+    pub(super) fn page_lead(cx: &mut Context<Self>) -> Option<AnyElement> {
+        theme::sidebar_gone().then(|| Self::window_lead(cx))
+    }
+
     /// Which of the title row's buttons stay on it, from where the row was laid out last.
     fn title_fold(&self) -> tabstrip::TitleFold {
         let cells = &self.strip[self.focused].title;
         tabstrip::title_fold(
             cells.row.get(),
-            cells.tail.get() + tabstrip::title_chrome(),
-            theme::h_ctl_xs(),
+            cells.tail.get() + tabstrip::title_chrome() + Self::lead_workspaces_w(),
             theme::h_ctl(),
             theme::h_ctl(),
             tabstrip::drag_min(),
         )
+    }
+
+    /// The room of the Workspaces button at the start of the row, which only stands there while
+    /// the sidebar's column isn't drawn ([`Self::window_lead`]).
+    fn lead_workspaces_w() -> gpui::Pixels {
+        if theme::sidebar_gone() {
+            theme::h_ctl_xs() + theme::s_4()
+        } else {
+            gpui::Pixels::ZERO
+        }
     }
 
     /// How wide the tab strip is drawn in the title bar: the tabs at their own widths and no
@@ -77,11 +104,11 @@ impl Workspace {
         let fold = self.title_fold();
         let gap = theme::s_4();
         // The row's other parts, as `title_fold` counts them: the list button is always counted.
-        let mut other =
-            cells.tail.get() + tabstrip::title_chrome() + theme::h_ctl() + tabstrip::drag_min();
-        if fold.workspaces {
-            other += theme::h_ctl_xs();
-        }
+        let mut other = cells.tail.get()
+            + tabstrip::title_chrome()
+            + Self::lead_workspaces_w()
+            + theme::h_ctl()
+            + tabstrip::drag_min();
         if fold.new_tab {
             other += theme::h_ctl();
         }
@@ -107,7 +134,7 @@ impl Workspace {
         let fold = self.title_fold();
         let edges = tabstrip::StripEdges::of(&self.strip[self.focused].scroll);
         // The list shows the tabs that don't fit, and what the row had no room for.
-        let list = edges.overflow || !fold.workspaces || !fold.new_tab;
+        let list = edges.overflow || !fold.new_tab;
         let ops = self
             .active_view()
             .clone()
@@ -127,13 +154,9 @@ impl Workspace {
             .children(Self::title_bands(caption_w, cx))
             // Dropping a tab on the row past the tabs moves it to the end, as on the strip.
             .on_drop(cx.listener(Self::drop_tab_at_end))
-            // Without the sidebar's column, what its top row had first: the mark and Settings.
+            // Without the sidebar's column, what it had: the mark, Settings and the workspaces.
             .when(theme::sidebar_gone(), |d| d.child(Self::window_lead(cx)))
             .child(drag_area("title-start", cx).flex_none().w(theme::s_8()).h_full())
-            .when(fold.workspaces, |d| {
-                d.child(Self::workspaces_button(cx.entity().downgrade()))
-                    .child(drag_area("title-ws-end", cx).flex_none().w(theme::s_4()).h_full())
-            })
             .child(self.render_tab_strip(self.focused, true, window, cx))
             .when(list, |d| d.child(Self::all_tabs_list(self.focused, fold, cx)))
             .when(fold.new_tab, |d| d.child(Self::title_new_tab(cx)))
@@ -197,6 +220,7 @@ impl Workspace {
 
     /// [`Self::window_lead`] for a view of the window other than the workspace (Settings).
     pub(super) fn window_lead_of(ws: gpui::WeakEntity<Self>, cx: &gpui::App) -> AnyElement {
+        let workspaces = Self::workspaces_button(ws.clone());
         div()
             .debug_selector(|| "window-lead".to_owned())
             .flex()
@@ -223,17 +247,20 @@ impl Workspace {
                     });
                 }),
             )
+            .child(workspaces)
             .into_any_element()
     }
 
     /// "+" right after the last tab: a new tab, as Ctrl+T.
     fn title_new_tab(cx: &mut Context<Self>) -> AnyElement {
-        crate::components::IconButton::new("strip-new-tab", Icon::Plus, t!("sidebar.new_tab"))
+        let (name, command) = super::palette_overlay::new_tab_button_hint(cx);
+        let tip = crate::commands::with_key(&name, command, cx);
+        crate::components::IconButton::new("strip-new-tab", Icon::Plus, name)
             .into_div()
-            .when_some(crate::commands::key_now("go_to_folder", cx), |d, key| {
+            .when_some(crate::commands::key_now(command, cx), |d, key| {
                 d.aria_keyshortcuts(key)
             })
-            .tooltip_below(t!("sidebar.new_tab").into_owned())
+            .tooltip_below(tip)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.open_palette(&OpenPalette, window, cx);
             }))
@@ -252,23 +279,33 @@ impl Workspace {
             .into_div()
             .tooltip_below(t!("tabs.all").into_owned())
             .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
-                let items = this.all_tabs_menu(fold, cx);
+                // This pane's tabs, as rows of the sidebar's list (the left pane's first).
+                let start = if side == 1 {
+                    this.panes[0].tabs.len()
+                } else {
+                    0
+                };
+                let tabs = start..start + this.panes[side.min(1)].tabs.len();
+                let items = this.all_tabs_menu(tabs, fold, cx);
                 this.open_sidebar_menu(e.position(), items, cx);
             }))
             .into_any_element()
     }
 
-    /// The rows of the "All tabs" list: each tab by its title, then a new tab and the workspaces
-    /// when the row had no room for their buttons.
+    /// The rows of the "All tabs" list: each of `tabs` (rows of the sidebar's list, the left
+    /// pane's first) by its title, then a new tab when the row had no room for its button.
     pub(super) fn all_tabs_menu(
         &self,
+        tabs: std::ops::Range<usize>,
         fold: tabstrip::TitleFold,
         cx: &App,
     ) -> Vec<(gpui::SharedString, SidebarAction)> {
         let rows = &self.sidebar.read(cx).props.tabs.rows;
         let mut items: Vec<(gpui::SharedString, SidebarAction)> = rows
             .iter()
-            .map(|row| {
+            .enumerate()
+            .filter(|(ix, _)| tabs.contains(ix))
+            .map(|(_, row)| {
                 let titles: Vec<&str> = row.titles.iter().map(gpui::SharedString::as_ref).collect();
                 (
                     titles.join(" | ").into(),
@@ -277,16 +314,8 @@ impl Workspace {
             })
             .collect();
         if !fold.new_tab {
-            items.push((
-                t!("sidebar.new_tab").into_owned().into(),
-                SidebarAction::NewTab,
-            ));
-        }
-        if !fold.workspaces {
-            items.push((
-                t!("workspaces.title").into_owned().into(),
-                SidebarAction::OpenWorkspaces,
-            ));
+            let name = super::palette_overlay::new_tab_button_hint(cx).0;
+            items.push((name, SidebarAction::NewTab));
         }
         items
     }

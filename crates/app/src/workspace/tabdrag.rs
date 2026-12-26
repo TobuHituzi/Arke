@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Tab reordering by drag. Dragging over another tab swaps it immediately and the displaced tabs
 //! slide into place, like browsers and Arc, with the favorites' drag (`arke_ui::reorder`): the
 //! dragged tab's place stays empty while its copy follows the pointer, and let go over the tabs
@@ -29,9 +33,9 @@ use crate::assets::Icon;
 use crate::explorer::DropPlace;
 use crate::explorer::drop_policy::{Role, Target};
 use crate::reorder::Reorder;
+use crate::settings::{FavoriteGroup, Settings};
 use crate::theme;
 
-use super::pindrop::{self};
 use super::sidebar::{DraggedPin, Sidebar};
 use super::{DraggedTab, Workspace};
 
@@ -57,13 +61,30 @@ pub(super) struct TabDrag {
     pub(super) tabs: std::rc::Rc<Reorder<u64>>,
     /// Already swapped during this mouse move; blocks further swaps until the next frame.
     moved: bool,
-    /// The tabs (id, pinned) per pane as they were when a tab drag started: the drag reorders
-    /// them live (within a pane, then between panes on a drop), and Esc puts them back.
-    /// Dropped when the drag ends.
-    pub(super) tabs_origin: Option<[Vec<(u64, bool)>; 2]>,
+    /// The tabs as they were when a tab drag started: the drag reorders them live (within a
+    /// pane, then between panes on a drop), and Esc puts them back. Dropped when the drag ends.
+    pub(super) tabs_origin: Option<TabsOrigin>,
     /// The tab the last single click on a tab landed on (`Workspace::tab_clicked`): a double
     /// click closes a tab only when both of its clicks are on it (#471).
     pub(super) clicked: Option<u64>,
+}
+
+/// Where the tabs were when a tab drag started, per pane.
+pub(super) struct TabsOrigin {
+    /// The tabs of each pane, in order.
+    panes: [Vec<TabOrigin>; 2],
+    /// The tab each pane showed.
+    active: [Option<u64>; 2],
+    /// The pane with the keyboard.
+    focused: usize,
+}
+
+/// What a drag can change of a tab, as it was when the drag started.
+struct TabOrigin {
+    id: u64,
+    pinned: bool,
+    /// The pinned tab's own name, which goes with the pin.
+    name: Option<String>,
 }
 
 /// Drag state of the favorites (the tiles and the list), the sidebar's own
@@ -74,7 +95,7 @@ pub(super) struct TabDrag {
     reason = "independent flags of one drag (a pin held, swapped this move, from the tiles, outside the sidebar), not a state machine"
 )]
 pub(super) struct FavoriteDrag {
-    /// Dragging a pinned folder; an empty list needs a drop target.
+    /// Dragging a pinned folder, or a group by its title; an empty list needs a drop target.
     pub(super) pin_dragging: bool,
     /// Already swapped during this mouse move; blocks further swaps until the next frame.
     moved: bool,
@@ -83,6 +104,8 @@ pub(super) struct FavoriteDrag {
     /// Favorite being dragged, from the tiles or the list: dropped outside the sidebar, it leaves
     /// the favorites (`workspace/sidebar.rs`).
     pin: Option<PathBuf>,
+    /// The group of favorites being dragged, by its name; then no favorite is.
+    group: Option<String>,
     /// That favorite is outside the sidebar now: its copy under the pointer shows it would go.
     pin_out: bool,
     /// Last reported bounds of each cell of the tile grid, in grid order (outer, without the
@@ -120,14 +143,36 @@ pub(super) struct FavoriteDrag {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum PlaceRow {
     Pinned(PathBuf, usize),
+    /// The block of a group of favorites (#1272), by its name. Its favorites' rows are drawn in it,
+    /// each one of the kind above: a row's slide is measured from where the block is drawn, so it
+    /// moves with the block and on its own only by what changed within it.
+    Group(String),
     After(usize),
 }
 
-/// Both favorites lists, as saved (`Settings::favorites`, `Settings::pinned`).
-#[derive(Clone, Debug)]
+/// The favorites, as saved (`Settings::favorites`, `Settings::pinned` and its groups).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PinSnapshot {
-    pub(super) favorites: Option<Vec<std::path::PathBuf>>,
-    pub(super) pinned: Vec<std::path::PathBuf>,
+    favorites: Option<Vec<PathBuf>>,
+    pinned: Vec<PathBuf>,
+    groups: Vec<FavoriteGroup>,
+}
+
+impl PinSnapshot {
+    pub(super) fn of(settings: &Settings) -> Self {
+        Self {
+            favorites: settings.favorites.clone(),
+            pinned: settings.pinned.clone(),
+            groups: settings.favorite_groups.clone(),
+        }
+    }
+
+    /// Puts the favorites back the way they were.
+    pub(super) fn restore(self, settings: &mut Settings) {
+        settings.favorites = self.favorites;
+        settings.pinned = self.pinned;
+        settings.favorite_groups = self.groups;
+    }
 }
 
 impl TabDrag {
@@ -157,16 +202,31 @@ impl FavoriteDrag {
             self.tiles.watch(grab);
         }
         self.pin = Some(path);
+        self.group = None;
         self.pin_out = false;
         self.rows.watch(grab);
         // The grid may have moved since the last drag (a wider sidebar): every cell reports again.
         self.tile_cells.clear();
     }
 
+    /// A drag of the group called `name` starts, taken hold of by its title at `grab`.
+    pub(super) fn start_group(&mut self, name: String, grab: Point<Pixels>) {
+        self.end_tile();
+        self.from_tile = false;
+        self.group = Some(name);
+        self.rows.watch(grab);
+    }
+
+    /// The group being dragged, if one is.
+    pub(super) fn dragged_group(&self) -> Option<&str> {
+        self.group.as_deref()
+    }
+
     /// The pin drag ended (dropped or cancelled). Slides still running finish.
     pub(super) fn end_tile(&mut self) {
         self.tile = None;
         self.pin = None;
+        self.group = None;
         self.pin_out = false;
         self.grid_hold = None;
         self.tiles.end();
@@ -246,7 +306,7 @@ impl FavoriteDrag {
 
 /// Whether dragging `from` past `over` (start and length along the strip) at `pos` should move it.
 /// The cursor has to cross the midline in either direction so touching an edge does not swap.
-fn crosses(from: usize, over: usize, pos: f32, start: f32, len: f32) -> bool {
+pub(super) fn crosses(from: usize, over: usize, pos: f32, start: f32, len: f32) -> bool {
     let mid = start + len / 2.;
     (from < over && pos > mid) || (from > over && pos < mid)
 }
@@ -295,24 +355,35 @@ impl Workspace {
 
     /// A tab drag starts: the tabs' order as it is, for Esc to put back.
     pub(super) fn note_tabs_origin(&mut self) {
-        self.tab_drag.tabs_origin = Some([0, 1].map(|side| {
-            self.panes[side]
-                .tabs
-                .iter()
-                .map(|t| (t.id, t.pinned))
-                .collect::<Vec<_>>()
-        }));
+        self.tab_drag.tabs_origin = Some(TabsOrigin {
+            panes: [0, 1].map(|side| {
+                self.panes[side]
+                    .tabs
+                    .iter()
+                    .map(|t| TabOrigin {
+                        id: t.id,
+                        pinned: t.pinned,
+                        name: t.name.clone(),
+                    })
+                    .collect::<Vec<_>>()
+            }),
+            active: [0, 1].map(|side| {
+                self.panes[side]
+                    .tabs
+                    .get(self.panes[side].active)
+                    .map(|t| t.id)
+            }),
+            focused: self.focused,
+        });
     }
 
-    /// Esc during a tab drag: the tabs go back to the order (and pinned group, and pane) they
-    /// had when it started, each pane's active tab staying the active one of its tabs.
+    /// Esc during a tab drag: the tabs go back to the order (and pinned group, with their
+    /// names, and pane) they had when it started, each pane showing the tab it showed then.
     pub(super) fn restore_tabs_origin(&mut self, cx: &mut Context<Self>) {
-        let Some(order) = self.tab_drag.tabs_origin.take() else {
+        let Some(origin) = self.tab_drag.tabs_origin.take() else {
             return;
         };
-        let active_ids: [Option<u64>; 2] = [0, 1].map(|side| {
-            self.panes[side].tabs.get(self.panes[side].active).map(|t| t.id)
-        });
+        let active_ids = origin.active;
         // Every tab that exists now, by id: it goes back to its origin pane and place.
         let mut pool: std::collections::HashMap<u64, super::Tab> = std::collections::HashMap::new();
         for group in &mut self.panes {
@@ -322,9 +393,10 @@ impl Workspace {
         }
         for side in 0..2 {
             let mut tabs = Vec::new();
-            for (id, pinned) in &order[side] {
-                if let Some(mut tab) = pool.remove(id) {
-                    tab.pinned = *pinned;
+            for was in &origin.panes[side] {
+                if let Some(mut tab) = pool.remove(&was.id) {
+                    tab.pinned = was.pinned;
+                    tab.name.clone_from(&was.name);
                     tabs.push(tab);
                 }
             }
@@ -333,6 +405,7 @@ impl Workspace {
                 .and_then(|id| self.panes[side].tabs.iter().position(|t| t.id == id))
                 .unwrap_or(0);
         }
+        self.focused = origin.focused.min(1);
         // Opened while it was dragged (none can be, but none is lost either): they land in the
         // focused pane.
         let side = self.focused;
@@ -631,12 +704,7 @@ impl Workspace {
             window.mouse_position(),
             super::sidebar::TILE_LIFT,
         );
-        self.sidebar
-            .update(cx, |s, _| s.favorite_drag.pin_dragging = false);
-        self.sidebar
-            .update(cx, |s, _| s.favorite_drag.origin = None);
-        self.sidebar.update(cx, |s, _| s.favorite_drag.end_tile());
-        pindrop::clear(cx);
+        self.keep_pins(cx);
         cx.notify();
     }
 }

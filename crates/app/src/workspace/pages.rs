@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Home, Settings and Recycle Bin are pages owned by a single tab, so they can sit beside folder tabs
 //! as in Files. A page survives tab switches and closes only when its tab navigates away or is closed.
 
@@ -41,6 +45,8 @@ pub(super) struct Pages {
     )>,
     /// Open Home pages, one per tab at most.
     pub(super) homes: Vec<super::home_page::HomeView>,
+    /// The favorite last moved on Home, while they are in groups.
+    pub(super) home_move: Option<super::home_page::HomeMove>,
     /// Home was off when this window was last drawn (`Settings::home_on`).
     pub(super) home_off: bool,
     /// Open What's new page.
@@ -519,6 +525,14 @@ impl Workspace {
         true
     }
 
+    /// The tab What's new was opened from, while it still shows a folder.
+    pub(super) fn folder_before_whats_new(&self) -> Option<(usize, usize)> {
+        let opener = self.pages.whats_new.as_ref()?.owner.opener?;
+        let (side, ix) = self.locate_id(opener)?;
+        let shown = self.panes[side].tabs[ix].view.entity_id();
+        self.pages.kind_of(shown).is_none().then_some((side, ix))
+    }
+
     /// A middle click on a page's entry (Home, Settings, the Recycle Bin): the page opens in a
     /// new tab behind the active one, which stays shown. A page that exists once and is open
     /// already isn't opened again: its tab flashes instead, as a folder's does (#599). With
@@ -623,9 +637,10 @@ impl Workspace {
             return format!("{page} - Arke");
         }
         let explorer = view.read(cx);
-        match explorer.display_path() {
-            Some(_) => format!("{} - Arke", explorer.tab_title()),
-            None => "Arke".into(),
+        if explorer.display_path().is_some() || explorer.shows_shelf() {
+            format!("{} - Arke", explorer.tab_title())
+        } else {
+            "Arke".into()
         }
     }
 

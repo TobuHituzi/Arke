@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests: starting up: restored sessions and how the cold start is timed.
 
 use super::*;
@@ -23,6 +27,7 @@ fn restores_last_session_tabs(cx: &mut TestAppContext) {
         ratio: 0.5,
         synced: false,
         workspace: None,
+        split: None,
         tabs: vec![
             SessionTab {
                 panes: vec![PathBuf::from(r"C:\t")],
@@ -34,6 +39,7 @@ fn restores_last_session_tabs(cx: &mut TestAppContext) {
                 home: false,
                 page: None,
                 expanded: Vec::new(),
+                searches: Vec::new(),
                 other: serde_json::Map::new(),
             },
             SessionTab {
@@ -46,6 +52,7 @@ fn restores_last_session_tabs(cx: &mut TestAppContext) {
                 home: false,
                 page: None,
                 expanded: Vec::new(),
+                searches: Vec::new(),
                 other: serde_json::Map::new(),
             },
         ],
@@ -125,6 +132,7 @@ fn restores_last_session_tabs(cx: &mut TestAppContext) {
                 workspace: None,
                 other: serde_json::Map::new(),
                 orientation: crate::settings::PaneOrientation::Horizontal,
+                split: None,
             },
             "snapshot should match the restored session, migrated"
         );
@@ -151,6 +159,7 @@ fn restores_home_from_the_last_session(cx: &mut TestAppContext) {
         ratio: 0.5,
         synced: false,
         workspace: None,
+        split: None,
         tabs: vec![SessionTab {
             panes: vec![PathBuf::from(r"C:\t")],
             active_pane: 0,
@@ -161,6 +170,7 @@ fn restores_home_from_the_last_session(cx: &mut TestAppContext) {
             home: true,
             page: None,
             expanded: Vec::new(),
+            searches: Vec::new(),
             other: serde_json::Map::new(),
         }],
         active: 0,
@@ -224,6 +234,7 @@ fn restores_home_from_the_last_session(cx: &mut TestAppContext) {
             workspace: None,
             other: serde_json::Map::new(),
             orientation: crate::settings::PaneOrientation::Horizontal,
+                split: None,
         }
     );
     // Back (the mouse button, over the sidebar) shows the folder under it, which the session no
@@ -273,6 +284,7 @@ fn the_cold_start_is_timed_on_the_tab_shown(cx: &mut TestAppContext) {
         ratio: 0.5,
         synced: false,
         workspace: None,
+        split: None,
         tabs: vec![saved_tab(r"C:\a", false), saved_tab(r"C:\b", false)],
         active: 1,
         other: serde_json::Map::new(),
@@ -307,6 +319,7 @@ fn a_folder_under_home_is_not_a_cold_start(cx: &mut TestAppContext) {
         ratio: 0.5,
         synced: false,
         workspace: None,
+        split: None,
         tabs: vec![saved_tab(r"C:\a", true)],
         active: 0,
         other: serde_json::Map::new(),
@@ -334,6 +347,7 @@ fn a_later_folder_is_not_the_cold_starts_listing(cx: &mut TestAppContext) {
         ratio: 0.5,
         synced: false,
         workspace: None,
+        split: None,
         tabs: vec![saved_tab(r"C:\a", false)],
         active: 0,
         other: serde_json::Map::new(),
@@ -370,6 +384,7 @@ fn a_window_opened_on_request_is_timed_from_the_request(cx: &mut TestAppContext)
         ratio: 0.5,
         synced: false,
         workspace: None,
+        split: None,
         tabs: vec![saved_tab(r"C:\a", false)],
         active: 0,
         other: serde_json::Map::new(),
@@ -430,6 +445,7 @@ fn pages_in_both_panes_come_back_together(cx: &mut TestAppContext) {
         active: 0,
         other: serde_json::Map::new(),
         orientation: crate::settings::PaneOrientation::Horizontal,
+                split: None,
     };
     let process_start = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
     let (ws, cx) = cold_window(cx, fs, session.clone(), process_start, None);

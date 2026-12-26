@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Saving a window: its tabs in the session whenever they change, beside every other open
 //! window's (`session.rs`), and its place as it moves or is resized; both in memory, written at
 //! the moments `session_state.rs` names. Restoring them is in `workspace.rs` (`restore_tabs`,
@@ -34,8 +38,14 @@ impl SessionSave {
 }
 
 impl Workspace {
-    /// The Settings or Recycle Bin page tab `(side, ix)` shows, which it comes back as (#598).
-    pub(super) fn tab_page(&self, side: usize, ix: usize) -> Option<crate::settings::SessionPage> {
+    /// The Settings, Recycle Bin or shelf page tab `(side, ix)` shows, which it comes back as
+    /// (#598). A fork tab is one pane, so there is no split tab to exempt from the shelf.
+    pub(super) fn tab_page(
+        &self,
+        side: usize,
+        ix: usize,
+        cx: &App,
+    ) -> Option<crate::settings::SessionPage> {
         use crate::settings::SessionPage;
         let Some(tab) = self.panes.get(side).and_then(|g| g.tabs.get(ix)) else {
             return None;
@@ -46,6 +56,8 @@ impl Workspace {
             Some(SessionPage::Settings)
         } else if self.pages.recycle.as_ref().is_some_and(|p| here(&p.owner)) {
             Some(SessionPage::Recycle)
+        } else if tab.view.read(cx).shows_shelf() {
+            Some(SessionPage::Shelf)
         } else {
             None
         }
@@ -72,7 +84,9 @@ impl Workspace {
             let mut tabs: Vec<crate::settings::SessionTabV2> = Vec::with_capacity(group.tabs.len());
             let mut active = 0;
             for (ix, tab) in group.tabs.iter().enumerate() {
-                let Some(path) = tab.view.read(cx).display_path().map(Path::to_path_buf) else {
+                // `kept_path`, not `display_path`: a tab showing the shelf's list is kept by
+                // the folder under it, and comes back as the shelf (`tab_page`).
+                let Some(path) = tab.view.read(cx).kept_path().map(Path::to_path_buf) else {
                     continue;
                 };
                 if shown.is_some_and(|s| s.has(tab.id)) {
@@ -81,24 +95,30 @@ impl Workspace {
                 if ix == group.active {
                     active = tabs.len();
                 }
-                tabs.push(crate::settings::SessionTabV2 {
+                let mut saved = crate::settings::SessionTabV2 {
                     path,
                     pinned: tab.pinned,
                     name: tab.name.clone().filter(|_| tab.pinned),
                     home: self.tab_has_home(side, ix),
-                    page: self.tab_page(side, ix),
+                    page: self.tab_page(side, ix, cx),
                     expanded: if expanded {
                         tab.view.read(cx).expanded_folders()
                     } else {
                         Vec::new()
                     },
                     other: serde_json::Map::new(),
-                });
+                };
+                // What the tab was searched for comes back with it (#1174).
+                crate::saved_workspaces::set_tab_search(
+                    &mut saved,
+                    tab.view.read(cx).stored_search(),
+                );
+                tabs.push(saved);
             }
             if group
                 .tabs
                 .get(group.active)
-                .is_some_and(|t| t.view.read(cx).display_path().is_none())
+                .is_some_and(|t| t.view.read(cx).kept_path().is_none())
             {
                 active = tabs.len().saturating_sub(1);
             }
@@ -125,6 +145,8 @@ impl Workspace {
             tabs: Vec::new(),
             active: 0,
             workspace,
+            // The two panes are the split; the upstream tabs-on-top form is never written.
+            split: None,
             other: serde_json::Map::new(),
         }
     }
@@ -135,7 +157,7 @@ impl Workspace {
     pub(super) fn session_matches(&self, saved: &crate::settings::Session, cx: &App) -> bool {
         let shown = self.saved.shown();
         let saved_groups = saved.pane_groups_ref();
-        let saved_actives = saved.group_actives();
+        let saved_actives = crate::saved_workspaces::session_actives(saved);
         // How many tabs the snapshot keeps (those with a path) per pane, and which came from
         // the shown workspace.
         let mut shown_tabs: [Vec<usize>; 2] = [Vec::new(), Vec::new()];
@@ -144,7 +166,7 @@ impl Workspace {
             let mut kept = 0;
             let mut active = 0;
             for (ix, tab) in group.tabs.iter().enumerate() {
-                let Some(path) = tab.view.read(cx).display_path() else {
+                let Some(path) = tab.view.read(cx).kept_path() else {
                     continue;
                 };
                 let Some(saved_tab) = saved_groups.side(side).get(kept) else {
@@ -156,7 +178,11 @@ impl Workspace {
                     || saved_tab.pinned != tab.pinned
                     || saved_tab.name.as_deref() != own_name
                     || saved_tab.home != self.tab_has_home(side, ix)
-                    || saved_tab.page != self.tab_page(side, ix)
+                    || saved_tab.page != self.tab_page(side, ix, cx)
+                    || !tab
+                        .view
+                        .read(cx)
+                        .search_matches(crate::saved_workspaces::tab_search(saved_tab).as_ref())
                 {
                     return false;
                 }
@@ -171,7 +197,7 @@ impl Workspace {
             if group
                 .tabs
                 .get(group.active)
-                .is_some_and(|t| t.view.read(cx).display_path().is_none())
+                .is_some_and(|t| t.view.read(cx).kept_path().is_none())
             {
                 active = kept.saturating_sub(1);
             }
@@ -189,18 +215,18 @@ impl Workspace {
                 )
             });
         let saved_workspace = saved.workspace.as_ref().map(|w| {
-            let indices = saved.migrated_workspace_indices(w);
+            let indices = crate::saved_workspaces::session_workspace_indices(saved, w);
             (w.name.clone(), indices[0].clone(), indices[1].clone())
         });
-        saved.migrated_focused() == self.focused
+        crate::saved_workspaces::session_focused(saved) == self.focused
             // While the divider is dragged the on-screen ratio moves on every mousemove, but
             // saving it waits for the drag's end: the `Splitter`'s `on_end` notifies with the
             // drag over, and this comparison then saves the final ratio in one go. Comparing
             // here would run the whole save chain (snapshot, settings clone and notify to
             // every tab) on every mousemove of the drag.
-            && (self.dividers.panes || saved.migrated_ratio() == self.ratio)
+            && (self.dividers.panes || crate::saved_workspaces::session_ratio(saved) == self.ratio)
             && saved.migrated_orientation() == Self::settings_orientation(cx)
-            && saved.migrated_synced() == self.synced
+            && crate::saved_workspaces::session_synced(saved) == self.synced
             && saved_workspace == workspace
     }
 
@@ -237,7 +263,15 @@ impl Workspace {
         let id = window.window_handle().window_id();
         let number = self.session.number;
         // Do not update other entities during paint; defer to the end of this cycle.
-        cx.defer(move |cx| crate::session::save_tabs(id, number, snapshot, place, cx));
+        // The workspace that keeps up with this window gets the same tabs (#1064).
+        let followed = self.followed(cx);
+        cx.defer(move |cx| {
+            crate::session::save_tabs(id, number, snapshot, place, cx);
+            if let Some((name, tabs)) = followed {
+                crate::saved_workspaces::WorkspaceStore::global(cx)
+                    .update(cx, |store, _| store.follow(&name, &tabs));
+            }
+        });
     }
 
     /// Keeps the window's position and size as it moves or is resized: in memory only, written

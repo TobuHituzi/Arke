@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Tabs on top when they don't all fit (#533, #541): how narrow a tab gets before the strip
 //! scrolls, the close button that only takes room from the title where it shows, and the scroll
 //! buttons at the ends of the strip that show there are more tabs and step to them. With the tabs
@@ -9,6 +13,7 @@
 //! bounds, offset, largest offset and the tabs' places); the title row only measures the parts
 //! of it that don't depend on the tabs ([`TitleCells`]).
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
@@ -68,50 +73,29 @@ pub(super) struct TitleCells {
 /// into the "All tabs" list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct TitleFold {
-    /// The Workspaces button, left of the tabs.
-    pub(super) workspaces: bool,
     /// "+", right after the tabs.
     pub(super) new_tab: bool,
 }
 
 impl TitleFold {
-    /// Both buttons keep their place: the "All tabs" list has the tabs alone (the strip on a
-    /// row of its own, the stack in the sidebar).
-    pub(super) const KEPT: Self = Self {
-        workspaces: true,
-        new_tab: true,
-    };
+    /// It keeps its place: the "All tabs" list has the tabs alone (the strip on a row of its own,
+    /// the stack in the sidebar).
+    pub(super) const KEPT: Self = Self { new_tab: true };
 }
 
 /// What the title row keeps (`row` wide; `fixed`: its controls that always stay, the navigation
 /// group and the operations and window buttons, with the spaces between). The tabs give way
-/// first, down to nothing beside the "All tabs" button (`list`); then the Workspaces button
-/// (`workspaces`) and then "+" (`new_tab`) go into that list, so the drag area keeps `drag`.
-/// Before the row was laid out (`row` zero) everything stays.
+/// first, down to nothing beside the "All tabs" button (`list`); then "+" (`new_tab`) goes into
+/// that list, so the drag area keeps `drag`. Before the row was laid out (`row` zero) it stays.
 pub(super) fn title_fold(
     row: Pixels,
     fixed: Pixels,
-    workspaces: Pixels,
     new_tab: Pixels,
     list: Pixels,
     drag: Pixels,
 ) -> TitleFold {
-    let fits = |extra: Pixels| row <= Pixels::ZERO || fixed + list + drag + extra <= row;
-    if fits(workspaces + new_tab) {
-        TitleFold {
-            workspaces: true,
-            new_tab: true,
-        }
-    } else if fits(new_tab) {
-        TitleFold {
-            workspaces: false,
-            new_tab: true,
-        }
-    } else {
-        TitleFold {
-            workspaces: false,
-            new_tab: false,
-        }
+    TitleFold {
+        new_tab: row <= Pixels::ZERO || fixed + list + drag + new_tab <= row,
     }
 }
 
@@ -206,7 +190,47 @@ pub(super) fn layout_tabs(
     rows
 }
 
+/// One of the strips drawn: each pane has its own over it. This is the upstream v0.15.0
+/// `StripPart` shape kept as a compatibility shim over the fork's pane model: `side` is the
+/// pane (0 left, 1 right), `tabs` are that pane's tab indices, and both panes are always
+/// drawn, so `two` is always true and there is no divider line inside a strip.
+#[allow(dead_code)]
+#[derive(Clone, Debug)]
+pub(super) struct StripPart {
+    /// 0 the left pane, 1 the right pane.
+    pub(super) side: usize,
+    /// Its tabs, as indices in that pane.
+    pub(super) tabs: Range<usize>,
+    /// The other pane has a strip too (always, in this model).
+    pub(super) two: bool,
+    /// Where on it the right side's tabs start: never, each pane has its own strip.
+    pub(super) line_at: Option<usize>,
+}
+
+#[allow(dead_code)]
+impl StripPart {
+    /// Of the right pane.
+    pub(super) const fn is_right(&self) -> bool {
+        self.side == 1
+    }
+
+    /// The last thing on its row: the window's own buttons are at its end.
+    pub(super) const fn ends_row(&self) -> bool {
+        !self.two || self.side == 1
+    }
+
+    /// `name` for the left strip, with "-right" for the right one's parts.
+    pub(super) fn selector(&self, name: &str) -> String {
+        if self.is_right() {
+            format!("{name}-right")
+        } else {
+            name.to_owned()
+        }
+    }
+}
+
 /// The strip's own state, apart from the sidebar's: tabs on top don't draw the sidebar's tab list.
+/// Places on it are counted from its pane's first tab.
 #[derive(Default)]
 pub(super) struct Strip {
     /// The strip, which scrolls sideways when the tabs don't fit.
@@ -377,6 +401,24 @@ fn hovered_tab(scroll: &ScrollHandle, window: &Window, cx: &App) -> Option<usize
 }
 
 impl Workspace {
+    /// The strips there are: one over each pane (compatibility shim, see [`StripPart`]).
+    #[allow(dead_code)]
+    pub(super) fn strip_parts(&self) -> (StripPart, Option<StripPart>) {
+        let part = |side: usize| StripPart {
+            side,
+            tabs: 0..self.panes[side].tabs.len(),
+            two: true,
+            line_at: None,
+        };
+        (part(0), Some(part(1)))
+    }
+
+    /// Whether tab `ix` of pane `side` is the one its strip shows: the pane's active tab.
+    #[allow(dead_code)]
+    pub(super) fn shown_on_strip(&self, side: usize, ix: usize) -> bool {
+        ix == self.panes[side].active
+    }
+
     /// A press on the scroll button at one end of pane `side`'s strip.
     fn scroll_strip(&mut self, side: usize, forward: bool, cx: &mut Context<Self>) {
         let scroll = &self.strip[side].scroll;
@@ -414,7 +456,13 @@ impl Workspace {
         };
         div()
             .id((name, side))
-            .debug_selector(|| name.to_owned())
+            .debug_selector(|| {
+                if side == 1 {
+                    format!("{name}-right")
+                } else {
+                    name.to_owned()
+                }
+            })
             .a11y_button(label)
             .a11y_disabled(!enabled)
             .w(theme::s_24())
@@ -771,31 +819,15 @@ mod tests {
     /// the space around them (132), the list button (32) and the drag area (160).
     #[test]
     fn the_title_row_keeps_its_drag_area() {
-        let fold = |row: f32, nav: f32| {
-            title_fold(px(row), px(132. + nav), px(24.), px(32.), px(32.), px(160.))
-        };
-        let all = TitleFold {
-            workspaces: true,
-            new_tab: true,
-        };
+        let fold =
+            |row: f32, nav: f32| title_fold(px(row), px(132. + nav), px(32.), px(32.), px(160.));
+        let all = TitleFold::KEPT;
         // Navigation in the sidebar: room for everything (the tabs shrink beside them).
         assert_eq!(fold(472., 0.), all);
-        // The navigation group in the title bar too (three buttons, 100 px): the Workspaces
-        // button goes into the list first, then "+".
-        assert_eq!(
-            fold(472., 100.),
-            TitleFold {
-                workspaces: false,
-                new_tab: true,
-            }
-        );
-        assert_eq!(
-            fold(472., 134.),
-            TitleFold {
-                workspaces: false,
-                new_tab: false,
-            }
-        );
+        // The navigation group in the title bar too (three buttons, 100 px) still leaves "+" its
+        // place; with a fourth button it goes into the list.
+        assert_eq!(fold(472., 100.), all);
+        assert_eq!(fold(472., 134.), TitleFold { new_tab: false });
         // A wide window keeps them; one not laid out yet too.
         assert_eq!(fold(1252., 134.), all);
         assert_eq!(fold(0., 134.), all);
