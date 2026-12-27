@@ -67,8 +67,13 @@ impl Workspace {
             .read(cx)
             .display_path()
             .map(Path::to_path_buf);
-        // The folder asked for is open already: no second tab of it, except for one that was
-        // left showing a search there, or the shelf's list.
+        let on_page = (
+            self.tab_has_home(self.focused, self.active_ix()),
+            self.tab_page(self.focused, self.active_ix(), cx),
+        );
+        // The folder or page asked for is open already: no second tab of it, except for one that
+        // was left showing a search there. A page is the same over any folder, and a tab on a page
+        // isn't one on the folder under it (#2604).
         let mut groups = pane_groups_of(session);
         let mut shown = session
             .workspace
@@ -81,9 +86,9 @@ impl Workspace {
                 // The tab open now stands for the removed one (in the focused pane), and
                 // `restore_groups` tops up the other pane if this empties it.
                 let Some(ix) = groups[side].iter().position(|t| {
-                    t.path == path
+                    (t.home, t.page) == on_page
+                        && (on_page != (false, None) || t.path == path)
                         && crate::saved_workspaces::tab_search(t).is_none()
-                        && t.page != Some(crate::settings::SessionPage::Shelf)
                 }) else {
                     continue;
                 };

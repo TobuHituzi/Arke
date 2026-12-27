@@ -184,9 +184,10 @@ impl SavedWorkspace {
     }
 }
 
-/// Whether two saved tabs show the same folder and page, however the folder is spelled.
+/// Whether two saved tabs show the same: Home or the same page, over the same folder however
+/// it is spelled (upstream's `SessionTab::shows_same`, for this model's one-folder tabs).
 fn same_tab(a: &SessionTabV2, b: &SessionTabV2) -> bool {
-    a.page == b.page && arke_core::path::same(&a.path, &b.path)
+    (a.home, a.page) == (b.home, b.page) && arke_core::path::same(&a.path, &b.path)
 }
 
 /// The search a saved tab keeps (#1174), if any. `SessionTabV2` has no field for it yet, so it

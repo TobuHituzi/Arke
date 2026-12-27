@@ -282,35 +282,47 @@ impl SessionState {
 
     /// The pinned tabs of the last session's windows, in order: they come back at every start,
     /// whatever the start location is, as in a browser (#298). A tab pinned in two windows on the
-    /// same folders comes back once per pane, and none of them reopens a page over its
-    /// folder. The shelf's list is no page over one, so a pinned shelf tab stays one.
+    /// same folders comes back once per pane. One on Home or another page comes back on it: that
+    /// is what was pinned (#2604), as going elsewhere from a pinned tab opens a tab of its own.
+    /// Settings and the Recycle Bin are open once in a window, whatever folder is under them, so
+    /// across panes too; the shelf's list likewise once in its pane.
     pub(crate) fn last_pinned_tabs(&self, orientation: PaneOrientation) -> Session {
         // Per pane: a folder pinned in two windows (or both panes, separately) comes back
-        // once per pane.
-        let windows = self.last_windows();
-        let group = |side: usize| {
-            let mut tabs: Vec<SessionTabV2> = Vec::new();
-            for w in &windows {
-                let groups = w.session.pane_groups_ref();
-                for tab in groups.side(side).iter().filter(|t| t.pinned) {
-                    let page = tab.page.filter(|&page| page == SessionPage::Shelf);
-                    if !tabs.iter().any(|t| t.path == tab.path && t.page == page) {
-                        tabs.push(SessionTabV2 {
-                            home: false,
-                            page,
-                            ..tab.clone()
-                        });
+        // once per pane. Windows are walked in order, so a page pinned in two of them keeps
+        // the pane the window used last had it in.
+        let mut groups: [Vec<SessionTabV2>; 2] = [Vec::new(), Vec::new()];
+        let mut pages_taken: Vec<SessionPage> = Vec::new();
+        for window in self.last_windows() {
+            let panes = window.session.pane_groups_ref();
+            for side in 0..2 {
+                for tab in panes.side(side).iter().filter(|t| t.pinned) {
+                    let same = |t: &SessionTabV2| {
+                        ((t.home, t.page) == (tab.home, tab.page)
+                            && arke_core::path::same(&t.path, &tab.path))
+                            || (tab.page.is_some() && t.page == tab.page)
+                    };
+                    if groups[side].iter().any(same) {
+                        continue;
                     }
+                    if let Some(page @ (SessionPage::Settings | SessionPage::Recycle)) = tab.page {
+                        if pages_taken.contains(&page) {
+                            continue;
+                        }
+                        pages_taken.push(page);
+                    }
+                    groups[side].push(tab.clone());
                 }
             }
-            SessionPaneGroup {
-                tabs,
-                active: 0,
-                other: serde_json::Map::new(),
-            }
-        };
+        }
         Session {
-            panes: vec![group(0), group(1)],
+            panes: groups
+                .into_iter()
+                .map(|tabs| SessionPaneGroup {
+                    tabs,
+                    active: 0,
+                    other: serde_json::Map::new(),
+                })
+                .collect(),
             workspace: None,
             orientation,
             // The fork's two panes are the split; the upstream tabs-on-top split

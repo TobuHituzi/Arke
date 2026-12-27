@@ -14,7 +14,7 @@ use arke_core::{History, NavKind, NavPage};
 use gpui::{App, Context, Entity, Focusable, KeyDownEvent, Window};
 
 use super::{CloseTab, NewTab, NewWindow, NextTab, PrevTab, ReopenClosedTab, Workspace, home};
-use crate::explorer::Explorer;
+use crate::explorer::{Explorer, Printers};
 use crate::settings::{SessionPage, SessionSearch, SessionTabV2, SettingsStore};
 
 /// Closed tabs remembered for Ctrl+Shift+T. Tabs closed together count as one.
@@ -225,7 +225,9 @@ impl Workspace {
             }
             return;
         }
-        self.open_tab_in(side, path, at, activate, window, cx);
+        let at = self.insert_tab(side, path, at, activate, window, cx);
+        let view = self.panes[side].tabs[at].view.clone();
+        view.update(cx, |e, _| e.printers = Printers::HandOver);
     }
 
     /// The tab showing `path` in either pane, as `(side, ix)`, subject to one-tab-per-folder:

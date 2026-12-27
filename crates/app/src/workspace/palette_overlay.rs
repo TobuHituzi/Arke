@@ -14,7 +14,7 @@ use gpui::{App, Context, Entity, SharedString, Window, prelude::*};
 use rust_i18n::t;
 
 use super::{NewTab, OpenCommandPalette, OpenPalette, Workspace, home, sidebar};
-use crate::explorer::Explorer;
+use crate::explorer::{Explorer, Printers};
 use crate::palette::{Candidate, Command, LocationPalette, PaletteEvent, Source, Target};
 
 use crate::settings::{NewTabAction, SettingsStore};
@@ -232,6 +232,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.open_in_other_pane(from_side, path, window, cx);
+        // Asked for here, as upstream split did (#2758): a print-only server is handed to
+        // File Explorer. A new tab there starts at Stay, so say so on that pane's view;
+        // navigating its existing tab already does.
+        let other = 1 - from_side.min(1);
+        self.view_of(other)
+            .clone()
+            .update(cx, |e, _| e.printers = Printers::HandOver);
     }
 
     /// Folders dropped on the split button of `source` (#2405): one opens beside it; of two the
