@@ -88,6 +88,7 @@ fn pack_documents(root: &Path) {
         "CHANGELOG.md",
         "CHANGELOG.zh-TW.md",
         "CHANGELOG.zh-CN.md",
+        "CHANGELOG.ja.md",
         "LICENSE",
         "THIRD_PARTY_LICENSES.md",
     ] {

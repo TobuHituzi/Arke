@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Additional terms under section 7 of the license: see NOTICE.
 
-//! arke-notes: release notes in English, Traditional and Simplified Chinese, the changeset format
+//! arke-notes: release notes in English, Traditional and Simplified Chinese and Japanese, the changeset format
 //! and the `CHANGELOG*.md` files. Shared by xtask (which writes them) and Arke's What's new page
 //! (`crates/app/src/whats_new.rs`, which reads them), so both agree on the format.
 //!
@@ -50,7 +50,7 @@ use std::fmt::Write as _;
 /// Languages of the notes. English is the source and the fallback. Not the interface's languages
 /// (`arke_lang::LANGS`): a language added there needs no release notes of its own, and a test of
 /// `cargo xtask i18n` checks that each of these is one of those.
-pub const LANGS: [&str; 3] = ["en", "zh-TW", "zh-CN"];
+pub const LANGS: [&str; 4] = ["en", "zh-TW", "zh-CN", "ja"];
 
 /// How big a change is, as in semver.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -88,11 +88,14 @@ impl Bump {
         match (self, lang) {
             (Self::Major, "zh-TW") => "重大變更",
             (Self::Major, "zh-CN") => "重大变更",
+            (Self::Major, "ja") => "破壊的変更",
             (Self::Major, _) => "Breaking changes",
             (Self::Minor, "zh-TW" | "zh-CN") => "新功能",
+            (Self::Minor, "ja") => "新機能",
             (Self::Minor, _) => "Features",
             (Self::Patch, "zh-TW") => "修正",
             (Self::Patch, "zh-CN") => "修复",
+            (Self::Patch, "ja") => "修正",
             (Self::Patch, _) => "Fixes",
         }
     }
@@ -174,42 +177,62 @@ impl Area {
 
     /// Its heading in the notes in `lang`.
     pub fn heading(self, lang: &str) -> &'static str {
-        // English, Traditional Chinese, Simplified Chinese.
-        let [en, tw, cn] = match self {
-            Self::Sidebar => ["Sidebar and Home", "側邊欄與首頁", "侧边栏与主页"],
+        // English, Traditional Chinese, Simplified Chinese, Japanese.
+        let [en, tw, cn, ja] = match self {
+            Self::Sidebar => [
+                "Sidebar and Home",
+                "側邊欄與首頁",
+                "侧边栏与主页",
+                "サイドバーとホーム",
+            ],
             Self::Tabs => [
                 "Tabs, panes and windows",
                 "分頁、窗格與視窗",
                 "标签页、窗格与窗口",
+                "タブ・ペイン・ウィンドウ",
             ],
-            Self::Menu => ["Context menu", "右鍵選單", "右键菜单"],
+            Self::Menu => ["Context menu", "右鍵選單", "右键菜单", "右クリックメニュー"],
             Self::Views => [
                 "Views, icons and appearance",
                 "檢視、圖示與外觀",
                 "视图、图标与外观",
+                "表示・アイコン・外観",
             ],
-            Self::Preview => ["Preview", "預覽", "预览"],
-            Self::Search => ["Search", "搜尋", "搜索"],
+            Self::Preview => ["Preview", "預覽", "预览", "プレビュー"],
+            Self::Search => ["Search", "搜尋", "搜索", "検索"],
             Self::Files => [
                 "File operations and archives",
                 "檔案操作與壓縮檔",
                 "文件操作与压缩文件",
+                "ファイル操作とアーカイブ",
             ],
-            Self::Network => ["Network locations", "網路位置", "网络位置"],
-            Self::Shortcuts => ["Keyboard shortcuts", "快速鍵", "快捷键"],
+            Self::Network => [
+                "Network locations",
+                "網路位置",
+                "网络位置",
+                "ネットワーク場所",
+            ],
+            Self::Shortcuts => [
+                "Keyboard shortcuts",
+                "快速鍵",
+                "快捷键",
+                "キーボードショートカット",
+            ],
             Self::Access => [
                 "Touch and screen readers",
                 "觸控與螢幕閱讀器",
                 "触屏与屏幕阅读器",
+                "タッチと読み上げ",
             ],
             Self::Settings => [
                 "Settings, updates and more",
                 "設定、更新與其他",
                 "设置、更新与其他",
+                "設定・更新・その他",
             ],
-            Self::Linux => ["Linux", "Linux", "Linux"],
+            Self::Linux => ["Linux", "Linux", "Linux", "Linux"],
         };
-        in_lang(lang, en, tw, cn)
+        in_lang(lang, en, tw, cn, ja)
     }
 
     /// Whether `heading` is an area's, in any language.
@@ -220,11 +243,18 @@ impl Area {
     }
 }
 
-/// The one of the three texts that is in `lang`.
-fn in_lang(lang: &str, en: &'static str, tw: &'static str, cn: &'static str) -> &'static str {
+/// The one of the four texts that is in `lang`.
+fn in_lang(
+    lang: &str,
+    en: &'static str,
+    tw: &'static str,
+    cn: &'static str,
+    ja: &'static str,
+) -> &'static str {
     match lang {
         "zh-TW" => tw,
         "zh-CN" => cn,
+        "ja" => ja,
         _ => en,
     }
 }
@@ -245,9 +275,9 @@ impl Kind {
     /// The mark in `lang`.
     pub fn label(self, lang: &str) -> &'static str {
         match self {
-            Self::New => in_lang(lang, "New", "新增", "新增"),
-            Self::Fixed => in_lang(lang, "Fixed", "修正", "修复"),
-            Self::Changed => in_lang(lang, "Changed", "改變", "改变"),
+            Self::New => in_lang(lang, "New", "新增", "新增", "新機能"),
+            Self::Fixed => in_lang(lang, "Fixed", "修正", "修复", "修正"),
+            Self::Changed => in_lang(lang, "Changed", "改變", "改变", "変更"),
         }
     }
 
@@ -678,6 +708,7 @@ pub fn changelog_file(lang: &str) -> &'static str {
     match lang {
         "zh-TW" => "CHANGELOG.zh-TW.md",
         "zh-CN" => "CHANGELOG.zh-CN.md",
+        "ja" => "CHANGELOG.ja.md",
         _ => "CHANGELOG.md",
     }
 }
@@ -691,6 +722,9 @@ pub fn changelog_header(lang: &str) -> &'static str {
         "zh-CN" => {
             "# 更新日志\n\n由 `cargo xtask version` 根据 `.changeset/` 中的文件生成；英文版是 [CHANGELOG.md](CHANGELOG.md)。\n\n"
         }
+        "ja" => {
+            "# 更新履歴\n\n`.changeset/` のファイルから `cargo xtask version` で生成されます。英語版は [CHANGELOG.md](CHANGELOG.md) です。\n\n"
+        }
         _ => {
             "# Changelog\n\nGenerated by `cargo xtask version` from the files in `.changeset/`.\n\n"
         }
@@ -699,7 +733,7 @@ pub fn changelog_header(lang: &str) -> &'static str {
 
 /// The heading of a version's highlights in `lang`.
 pub fn highlights_heading(lang: &str) -> &'static str {
-    in_lang(lang, "Highlights", "重點", "重点")
+    in_lang(lang, "Highlights", "重點", "重点", "ハイライト")
 }
 
 /// The heading of what works differently after the update in `lang`.
@@ -709,6 +743,7 @@ pub fn behavior_heading(lang: &str) -> &'static str {
         "What works differently now",
         "用起來不一樣的地方",
         "用起来不一样的地方",
+        "使い方が変わった点",
     )
 }
 
@@ -721,12 +756,14 @@ fn areas_heading(lang: &str) -> (&'static str, &'static str) {
             "Find the problem you had",
             "找你遇到的問題",
             "找你遇到的问题",
+            "困っていた問題を探す",
         ),
         in_lang(
             lang,
             "Open a part below, or press Ctrl+F and search for a word.",
             "打開下面的分區看，或按 Ctrl+F 搜尋關鍵字。",
             "打开下面的分区看，或按 Ctrl+F 搜索关键字。",
+            "下の区分を開くか、Ctrl+F でキーワードを検索してください。",
         ),
     )
 }
@@ -742,7 +779,7 @@ pub fn is_highlights_heading(heading: &str) -> bool {
 /// What goes between a highlight's title and its text in `lang`.
 fn title_separator(lang: &str) -> &'static str {
     match lang {
-        "zh-TW" | "zh-CN" => "：",
+        "zh-TW" | "zh-CN" | "ja" => "：",
         _ => ": ",
     }
 }
@@ -796,11 +833,12 @@ fn counts_text(changes: &[&ChangeText], lang: &str) -> String {
         .map(|(n, kind)| match (kind, lang) {
             (_, "zh-TW") => format!("{n} 項{}", kind.label(lang)),
             (_, "zh-CN") => format!("{n} 项{}", kind.label(lang)),
+            (_, "ja") => format!("{}{n}件", kind.label(lang)),
             (Kind::Fixed, _) => format!("{n} fixed"),
             _ => format!("{n} new"),
         })
         .collect();
-    parts.join(in_lang(lang, ", ", "、", "、"))
+    parts.join(in_lang(lang, ", ", "、", "、", "、"))
 }
 
 /// `changes` as a version's notes in `lang`: the highlights in their order, then what works
@@ -1786,7 +1824,7 @@ mod tests {
         assert!(is_highlights_heading("重点") && !is_highlights_heading("Features"));
     }
 
-    const STEPS: &str = "---\ndefault: minor\narea: files\nhighlight: 1\nmedia: tags\n---\n\n# Tags\nFiles can have tags\n\n## Drag a tag onto a file\nIt gets the tag.\nIt keeps it when it moves.\n\n## Search by tag\nType tag: and its name.\n\n<!-- zh-TW -->\n# 標籤\n檔案可以貼標籤\n\n## 把標籤拖到檔案上\n就貼好了。\n搬走也還在。\n\n## 用標籤搜尋\n輸入 tag: 和名稱。\n\n<!-- zh-CN -->\n# 标签\n文件可以贴标签\n\n## 把标签拖到文件上\n就贴好了。\n\n## 用标签搜索\n输入 tag: 和名称。\n";
+    const STEPS: &str = "---\ndefault: minor\narea: files\nhighlight: 1\nmedia: tags\n---\n\n# Tags\nFiles can have tags\n\n## Drag a tag onto a file\nIt gets the tag.\nIt keeps it when it moves.\n\n## Search by tag\nType tag: and its name.\n\n<!-- zh-TW -->\n# 標籤\n檔案可以貼標籤\n\n## 把標籤拖到檔案上\n就貼好了。\n搬走也還在。\n\n## 用標籤搜尋\n輸入 tag: 和名稱。\n\n<!-- zh-CN -->\n# 标签\n文件可以贴标签\n\n## 把标签拖到文件上\n就贴好了。\n\n## 用标签搜索\n输入 tag: 和名称。\n\n<!-- ja -->\n# タグ\nファイルにタグを付けられます\n\n## タグをファイルへドラッグ\nタグが付きます。\n移動しても残ります。\n\n## タグで検索\ntag: と名前を入力します。\n";
 
     #[test]
     fn a_highlight_can_have_steps() {
@@ -1848,8 +1886,9 @@ mod tests {
         assert_eq!(plain("a <!-- open"), "a <!-- open");
     }
 
-    /// The changelogs in the repo parse, every version is in all three, and the Chinese ones use
-    /// their own headings.
+    /// The changelogs in the repo parse, every upstream version is in all four (the fork's
+    /// four-part versions are in English and Japanese, where the fork writes them), and the
+    /// translated ones use their own headings.
     #[test]
     fn the_changelogs_in_the_repo_match() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -1858,11 +1897,24 @@ mod tests {
         };
         let en = read("en");
         assert!(!en.is_empty());
+        // A fork version (`0.15.1.1`) has four numeric components.
+        let fork = |v: &str| v.split('.').count() == 4;
         for lang in &LANGS[1..] {
             let other = read(lang);
+            let expected: Vec<&Release> = en
+                .iter()
+                .filter(|r| *lang == "ja" || !fork(&r.version))
+                .collect();
             let versions = |r: &[Release]| r.iter().map(|r| r.version.clone()).collect::<Vec<_>>();
-            assert_eq!(versions(&other), versions(&en), "{lang}");
-            for (a, b) in en.iter().zip(&other) {
+            assert_eq!(
+                versions(&other),
+                expected
+                    .iter()
+                    .map(|r| r.version.clone())
+                    .collect::<Vec<_>>(),
+                "{lang}"
+            );
+            for (a, b) in expected.iter().zip(&other) {
                 let shape = |r: &Release| {
                     r.blocks
                         .iter()
@@ -1878,7 +1930,10 @@ mod tests {
                                 || Area::ALL.iter().any(|a| a.heading(lang) == h)
                                 || [Bump::Major, Bump::Minor, Bump::Patch]
                                     .iter()
-                                    .any(|k| k.heading(lang) == h),
+                                    .any(|k| k.heading(lang) == h)
+                                // The fork's own sections, written in Japanese in both
+                                // changelogs that carry them.
+                                || ["変更", "追加", "フォークで維持している点"].contains(&h.as_str()),
                             "{lang} {}: heading {h}",
                             a.version
                         );

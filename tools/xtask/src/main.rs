@@ -19,7 +19,7 @@
 //!                                                 highlights still lack; fails when a changeset
 //!                                                 can't go into the notes as it is
 //! cargo xtask version                             bump version from changesets, write the three
-//!                                                 changelogs (CHANGELOG.md, .zh-TW.md, .zh-CN.md)
+//!                                                 changelogs (CHANGELOG.md, .zh-TW.md, .zh-CN.md, .ja.md)
 //!                                                 and move the highlights' pictures into
 //!                                                 crates/app/assets/whats_new
 //! cargo xtask release-version <stable|rc|nightly> [--number N]
@@ -813,7 +813,7 @@ fn cmd_version() -> Result<()> {
 }
 
 /// Releases `changes` in `root` as version `next` on `date` (YYYYMMDD): the version in
-/// Cargo.toml, the three changelogs, the highlights' pictures in place of the last ones when it
+/// Cargo.toml, the four changelogs, the highlights' pictures in place of the last ones when it
 /// has highlights ([`move_media`]), and the changesets deleted.
 fn write_version(
     root: &Path,

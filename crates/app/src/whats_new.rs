@@ -5,7 +5,7 @@
 //! What's new: which release notes to show, and when.
 //!
 //! The notes come from the changelogs built into the exe (`CHANGELOG.md`, `.zh-TW.md`,
-//! `.zh-CN.md`), in the UI language, so the page works offline and matches this build exactly. An
+//! `.zh-CN.md`, `.ja.md`), in the UI language, so the page works offline and matches this build exactly. An
 //! RC or nightly build also carries its pending changesets (`build.rs`), since its changes aren't in
 //! the changelogs yet.
 //!
@@ -36,7 +36,7 @@ pub(crate) use notes::{Block, ByArea, Group, Highlight, Kind, Release};
 use crate::build_info::{self, Channel};
 
 /// The changelogs by language, packed (`texts.rs`).
-const CHANGELOGS: [(&str, &[u8]); 3] = [
+const CHANGELOGS: [(&str, &[u8]); 4] = [
     (
         "en",
         include_bytes!(concat!(env!("OUT_DIR"), "/CHANGELOG.md.z")),
@@ -48,6 +48,10 @@ const CHANGELOGS: [(&str, &[u8]); 3] = [
     (
         "zh-CN",
         include_bytes!(concat!(env!("OUT_DIR"), "/CHANGELOG.zh-CN.md.z")),
+    ),
+    (
+        "ja",
+        include_bytes!(concat!(env!("OUT_DIR"), "/CHANGELOG.ja.md.z")),
     ),
 ];
 
@@ -138,6 +142,7 @@ pub(crate) fn notes_lang() -> &'static str {
     match rust_i18n::locale().as_ref() {
         "zh-TW" => "zh-TW",
         "zh-CN" => "zh-CN",
+        "ja" => "ja",
         _ => "en",
     }
 }

@@ -958,11 +958,11 @@ a.two:
         assert_eq!(table.lines().count(), arke_lang::LANGS.len());
     }
 
-    /// The changelogs have their own three languages: a UI language doesn't need release notes
+    /// The changelogs have their own four languages: a UI language doesn't need release notes
     /// in it. Each of them is a language of the list.
     #[test]
     fn the_changelogs_languages_are_languages_of_the_list() {
-        assert_eq!(arke_notes::LANGS, ["en", "zh-TW", "zh-CN"]);
+        assert_eq!(arke_notes::LANGS, ["en", "zh-TW", "zh-CN", "ja"]);
         for code in arke_notes::LANGS {
             assert!(arke_lang::find(code).is_some(), "{code}");
         }

@@ -12,9 +12,9 @@
 //! - **`.typos.toml`.** The rule that stops the spell checker from reading the locale files'
 //!   lines lists every language but English (which it should check) and the Chinese ones (no
 //!   words it reads). `cargo xtask i18n add` writes the line.
-//! - **The changelogs.** Release notes are written in `arke_notes::LANGS` only: English and the
-//!   two Chinese ones, a decision of its own that a new UI language doesn't change. They have to
-//!   be languages of the list.
+//! - **The changelogs.** Release notes are written in `arke_notes::LANGS` only: English, the
+//!   two Chinese ones and Japanese (the fork's addition), a decision of its own that a new UI
+//!   language doesn't change. They have to be languages of the list.
 //! - **The installer.** Inno Setup has the languages of its own translation files
 //!   (`installer/arke.iss`), each added only when this Inno Setup has the file. Each is named as
 //!   a language of the list, as its code in lower case without the dash (`zhtw`, `ptbr`).
