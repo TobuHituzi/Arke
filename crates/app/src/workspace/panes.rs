@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use gpui::{
     AnyElement, Context, Entity, MouseDownEvent, MouseMoveEvent, Window, div, prelude::*, px,
 };
-use rust_i18n::t;
 
 use super::{DraggedTab, Workspace};
 use crate::explorer::{Explorer, PaneInfo};
@@ -171,34 +170,9 @@ impl Workspace {
     /// Before paint, gives each pane's active tab its layout info (split, active, the other
     /// pane's folder). Both panes are always shown, so both are always "split".
     pub(super) fn sync_panes(&mut self, cx: &mut Context<Self>) {
-        // Split view shows one preview for the window, at its right end, following the focused
-        // pane. A side in the column view previews in its own last column instead, so none is
-        // drawn then: it would only say so, in a panel taking room from the columns (#806).
-        // While the focused pane shows a page there is no preview either (the page is what
-        // the pane shows; the folder under it has no selection to preview): the width it
-        // reserved returns to the pane columns.
-        let focused = self.panes[self.focused].active_tab().view.read(cx);
-        let shared = if focused.display.preview_pane
-            && !focused.columns_active()
-            && !self.page_shown(self.focused)
-        {
-            let mins: [gpui::Pixels; 2] =
-                [0, 1].map(|side| self.panes[side].active_view().read(cx).bare_list_width());
-            let wants: [gpui::Pixels; 2] =
-                [0, 1].map(|side| self.panes[side].active_view().read(cx).comfy_list_width());
-            crate::explorer::shared_preview(
-                self.last_viewport_width,
-                self.panes_width_hint(),
-                self.orientation,
-                self.ratio,
-                mins,
-                wants,
-                crate::prefs::preview_width(),
-                crate::prefs::preview_room(),
-            )
-        } else {
-            None
-        };
+        // One preview for the window, at its right end, following the focused pane.
+        let views = [self.panes[0].active_view(), self.panes[1].active_view()];
+        let shared = self.preview_beside(views, self.focused, self.ratio, cx);
         let reserve = shared.map_or(px(0.), crate::explorer::SharedPreview::reserve);
         let paths: [Option<PathBuf>; 2] = [0, 1].map(|side| {
             self.panes[side]
@@ -241,6 +215,39 @@ impl Workspace {
         self.note_panes_drawn(cx);
     }
 
+    /// The preview beside `views`, the two panes sharing the space at `ratio`: one preview for
+    /// the window, at its right end, following the side `in_use`. A side in the column view
+    /// previews in its own last column instead, so none is drawn then: it would only say so, in
+    /// a panel taking room from the columns (#806). Nor while `in_use` shows a page: the page is
+    /// what the pane shows, and the folder under it has no selection to preview, so the width
+    /// it reserved returns to the pane columns.
+    fn preview_beside(
+        &self,
+        views: [&Entity<Explorer>; 2],
+        in_use: usize,
+        ratio: f32,
+        cx: &gpui::App,
+    ) -> Option<crate::explorer::SharedPreview> {
+        let host = views[in_use];
+        let followed = host.read(cx);
+        if !followed.display.preview_pane
+            || followed.columns_active()
+            || self.page_shown(in_use)
+        {
+            return None;
+        }
+        crate::explorer::shared_preview(
+            self.last_viewport_width,
+            self.panes_width_hint(),
+            self.orientation,
+            ratio,
+            views.map(|view| view.read(cx).bare_list_width()),
+            views.map(|view| view.read(cx).comfy_list_width()),
+            crate::prefs::preview_width(),
+            crate::prefs::preview_room(),
+        )
+    }
+
     /// The left pane's share of the width: the divider's place, but with room for both panes in
     /// a window that got narrower since.
     pub(super) fn drawn_ratio(&self) -> f32 {
@@ -252,10 +259,13 @@ impl Workspace {
     /// How far from the content's left edge the two panes meet: the ratio applies to what the
     /// shared preview leaves.
     pub(super) fn divider_at(&self) -> gpui::Pixels {
-        let reserve = self
-            .shared_preview
-            .map_or(px(0.), crate::explorer::SharedPreview::reserve);
-        (self.panes_width_hint() - reserve) * self.drawn_ratio()
+        (self.panes_width_hint() - self.preview_reserve()) * self.drawn_ratio()
+    }
+
+    /// The room the shared preview takes at the right end of the panes, its gap included.
+    fn preview_reserve(&self) -> gpui::Pixels {
+        self.shared_preview
+            .map_or(px(0.), crate::explorer::SharedPreview::reserve)
     }
 
     /// Tells the panes that came to the front since the last frame, and the ones now behind
@@ -305,9 +315,7 @@ impl Workspace {
             let min = (pane_min_height() / height).min(0.5);
             ratio.clamp(min, 1. - min)
         } else {
-            let reserve = self
-                .shared_preview
-                .map_or(px(0.), crate::explorer::SharedPreview::reserve);
+            let reserve = self.preview_reserve();
             let width =
                 (window.viewport_size().width - theme::sidebar_width() - reserve).max(px(1.));
             let ratio = (position.x - theme::sidebar_width()) / width;

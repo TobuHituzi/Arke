@@ -9,42 +9,15 @@
 //! while the places are scrolled. Home, Favorites and This PC hide and come back from the
 //! sidebar's menus, and the vertical tabs get a scrollbar once they don't fit (#323).
 
-use gpui::{Bounds, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, point, px};
+use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, point, px};
 
+use super::kit::{
+    bounds, change, come_to_rest, current, drawn, in_w as p, refresh, right_click_at as right_click,
+};
+use super::side_menus::labels;
 use super::*;
-use crate::settings::{Settings, SettingsStore, SidebarSection};
+use crate::settings::{SettingsStore, SidebarSection};
 use crate::theme::Density;
-
-fn p(name: &str) -> PathBuf {
-    PathBuf::from(r"C:\w").join(name)
-}
-
-fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut Settings) + 'static) {
-    cx.update(|_, cx| SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx)));
-    cx.run_until_parked();
-}
-
-fn current(cx: &mut VisualTestContext) -> Settings {
-    cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.clone())
-}
-
-fn refresh(cx: &mut VisualTestContext) {
-    for _ in 0..3 {
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-    }
-}
-
-fn drawn(cx: &mut VisualTestContext, selector: &str) -> bool {
-    let id: &'static str = Box::leak(selector.to_owned().into_boxed_str());
-    cx.debug_bounds(id).is_some()
-}
-
-fn bounds(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
-    let id: &'static str = Box::leak(selector.to_owned().into_boxed_str());
-    cx.debug_bounds(id)
-        .unwrap_or_else(|| panic!("{selector} is drawn"))
-}
 
 fn click(cx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
     cx.simulate_event(MouseDownEvent {
@@ -353,20 +326,341 @@ fn the_home_row_casts_a_shadow_only_when_scrolled(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "sidebar-scroll-shadow"), "back at the top");
 }
 
-fn right_click(cx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
-    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
-    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+/// Opens a tab for each of `p00` on, `count` of them, the last one active.
+fn open_tabs(ws: &Entity<Workspace>, cx: &mut VisualTestContext, count: usize) {
+    for i in 0..count {
+        let path = format!(r"C:\w\p{i:02}");
+        ws.update_in(cx, |ws, window, cx| {
+            let at = ws.tab_views().count();
+            ws.open_tab(PathBuf::from(&path), at, true, window, cx);
+        });
+        let view = ws.update(cx, |ws, _| ws.active_view().clone());
+        wait_until(cx, &view, "load", loaded(&path));
+    }
+    refresh(cx);
+}
+
+/// Tab `ix` is drawn with its whole height inside the vertical tab list.
+fn tab_shown(cx: &mut VisualTestContext, ix: usize) -> bool {
+    let list = bounds(cx, "sidebar-tabs-frame");
+    let id: &'static str = Box::leak(format!("tab-{ix}").into_boxed_str());
+    cx.debug_bounds(id)
+        .is_some_and(|b| b.top() >= list.top() - px(1.) && b.bottom() <= list.bottom() + px(1.))
+}
+
+/// A spot on the tab list's scrollbar, near the bottom: right of the tabs, short of the sidebar's
+/// edge.
+fn tab_track(cx: &mut VisualTestContext) -> gpui::Point<Pixels> {
+    let list = bounds(cx, "sidebar-tabs-frame");
+    point(list.right() + px(2.), list.bottom() - px(8.))
+}
+
+fn tabs_scroll(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (Pixels, Pixels) {
+    ws.update(cx, |ws, cx| ws.sidebar().read(cx).tabs_scroll())
+}
+
+/// The vertical tabs get the file list's scrollbar once they don't fit, and only then: a press on
+/// its track below the thumb pages down (#323). The active tab is scrolled into view each time it
+/// changes.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_tab_list_has_a_scrollbar_once_full(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    // One tab: nothing to scroll, and nothing there takes the press.
+    let at = tab_track(cx);
+    click(cx, at);
+    assert_eq!(tabs_scroll(&ws, cx), (px(0.), px(0.)));
+
+    open_tabs(&ws, cx, 30);
+    let (overflow, offset) = tabs_scroll(&ws, cx);
+    assert!(overflow > px(0.), "the tabs don't fit");
+    assert!(offset < px(0.), "scrolled down");
+    assert!(tab_shown(cx, 30), "to the active tab, the last one");
+
+    ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
+    refresh(cx);
+    assert!(tab_shown(cx, 0), "back up to the first once it is active");
+    assert!(tabs_scroll(&ws, cx).1 > px(-0.5));
+
+    let at = tab_track(cx);
+    click(cx, at);
+    assert!(tabs_scroll(&ws, cx).1 < px(-40.), "paged down");
+    assert!(!tab_shown(cx, 0));
+    // The active tab didn't change, so it isn't scrolled back to.
+    refresh(cx);
+    assert!(!tab_shown(cx, 0), "stays where it was paged to");
+}
+
+/// #2275: collapsed with the tabs first, the column has no empty block above the tabs where the
+/// places would be: they follow the buttons at the top, as in the full sidebar, and the line is
+/// under them (not over them).
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_collapsed_sidebar_with_the_tabs_first_has_no_gap_above_them(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    change(cx, |st| {
+        st.sidebar_order = ["tabs", "home", "favorites", "this_pc", "network"]
+            .map(String::from)
+            .to_vec();
+        st.sidebar_collapsed = true;
+    });
+    open_tabs(&ws, cx, 3);
+    refresh(cx);
+    assert!(drawn(cx, "sidebar-rail"));
+    let toggle = bounds(cx, "sidebar-toggle");
+    let first = bounds(cx, "rail w");
+    // The back and forward buttons and a line sit between them; the block of two empty buttons
+    // that stood in the places' room is gone.
+    assert!(
+        first.top() - toggle.bottom() < px(36.) * 3.5,
+        "the first tab is {:?} under the toggle",
+        first.top() - toggle.bottom()
+    );
+    assert!(drawn(cx, "rail p00"), "the tabs are in the column");
+}
+
+/// #2267: the line under the tabs, when they are first, is as close to them as the line above them
+/// is to the places when they are last, and it can still be dragged where a tab can be dropped.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_line_is_as_close_to_the_tabs_as_to_the_places(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    open_tabs(&ws, cx, 2);
+    let gap = |cx: &mut VisualTestContext, above: &'static str| {
+        bounds(cx, "sidebar-split").top() - bounds(cx, above).bottom()
+    };
+    let places = gap(cx, "sidebar-places-frame");
+    change(cx, |st| {
+        st.sidebar_order = ["tabs", "home", "favorites", "this_pc", "network"]
+            .map(String::from)
+            .to_vec();
+    });
+    refresh(cx);
+    let tabs = gap(cx, "sidebar-tabs-frame");
+    assert!((tabs - places).abs() <= px(0.5), "{places:?} -> {tabs:?}");
+    assert!(!drawn(cx, "open-home-rule"), "one line under the tabs");
+
+    let line = bounds(cx, "sidebar-split").center();
+    cx.simulate_mouse_down(line, MouseButton::Left, Modifiers::none());
+    let moved = line + point(px(0.), px(20.));
+    cx.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(moved, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
+    assert!(current(cx).sidebar_split > 0., "the line was dragged");
+}
+
+/// #1866: with the tabs first in the sidebar, the line under them sets how tall their list is, as
+/// the line above them does for the places when they are last: it starts with room for several
+/// tabs, dragged it sets the height (saved), and a double click shares the room by itself again.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_line_under_the_first_tabs_sets_their_height(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    change(cx, |st| {
+        st.sidebar_order = ["tabs", "home", "favorites", "this_pc", "network"]
+            .map(String::from)
+            .to_vec();
+    });
+    open_tabs(&ws, cx, 12);
+    assert!(!drawn(cx, "sidebar-places-frame"), "nothing above the tabs");
+    let pitch = crate::theme::h_row_side() + crate::theme::s_2();
+    let before = bounds(cx, "sidebar-tabs-frame");
+    assert!(
+        before.size.height >= pitch * 5. - px(1.),
+        "room for several tabs: {before:?}"
+    );
+
+    let line = bounds(cx, "sidebar-split");
+    assert!(line.top() >= before.bottom() - px(1.), "under the tabs");
+    cx.simulate_mouse_down(line.center(), MouseButton::Left, Modifiers::none());
+    // Up: twelve tabs already fill what they are given, so the line takes room from them.
+    let moved = line.center() - point(px(0.), px(80.));
+    cx.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::none());
+    refresh(cx);
+    let during = bounds(cx, "sidebar-tabs-frame");
+    assert!(
+        (during.size.height - (before.size.height - px(80.))).abs() <= px(1.),
+        "{before:?} -> {during:?}"
+    );
+    cx.simulate_mouse_up(moved, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    refresh(cx);
+    let saved = current(cx).sidebar_split;
+    assert!(
+        (saved - f32::from(during.size.height)).abs() <= 1.,
+        "saved {saved}"
+    );
+    assert!(
+        (bounds(cx, "sidebar-tabs-frame").size.height - during.size.height).abs() <= px(1.),
+        "stays"
+    );
+
+    // Double-click: shared by itself again.
+    let line = bounds(cx, "sidebar-split").center();
+    click(cx, line);
+    cx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position: line,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_event(MouseUpEvent {
+        button: MouseButton::Left,
+        position: line,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+    });
+    cx.run_until_parked();
+    refresh(cx);
+    assert_eq!(current(cx).sidebar_split, 0.);
+    assert!(
+        (bounds(cx, "sidebar-tabs-frame").size.height - before.size.height).abs() <= px(1.),
+        "back to the start"
+    );
+}
+
+/// The wheel turned `notches` over the tab stack (up is positive: earlier tabs).
+fn wheel_on_stack(cx: &mut VisualTestContext, notches: f32) {
+    let at = bounds(cx, "tab-stack").center();
+    cx.simulate_event(gpui::ScrollEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Lines(point(0., notches)),
+        ..gpui::ScrollEvent::default()
+    });
+    cx.run_until_parked();
+    refresh(cx);
+}
+
+/// With too little room for two tabs, the vertical tabs become a stack (#318): one card, the
+/// count by the heading, so the places above keep their room. The wheel over it turns the
+/// cards without switching; a click on the card switches to the tab it shows; leaving it shows
+/// the active tab again; its arrow lists every tab. With room again the list comes back.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_tabs_stack_when_the_sidebar_is_short(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    open_tabs(&ws, cx, 6);
+    let active = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.active_ix());
+    assert_eq!(active(cx), 6);
+    assert!(!drawn(cx, "tab-stack"), "room for all of them");
+    assert!(!drawn(cx, "tabs-count"));
+
+    // Shorter and shorter, until the tabs have less room than two rows.
+    let mut height = 900.;
+    while !drawn(cx, "tab-stack") {
+        height -= 20.;
+        assert!(
+            height > 200.,
+            "the tabs stack before the window is this short"
+        );
+        cx.simulate_resize(gpui::size(px(1200.), px(height)));
+        refresh(cx);
+    }
+    assert!(drawn(cx, "tabs-count"), "the count is by the heading");
+    assert!(drawn(cx, "tab-6"), "the card is the active tab");
+    assert!(!drawn(cx, "tab-5"), "and the only one drawn");
+
+    // The wheel up two notches: two tabs back, without switching.
+    wheel_on_stack(cx, 1.);
+    wheel_on_stack(cx, 1.);
+    assert!(drawn(cx, "tab-4"));
+    assert_eq!(active(cx), 6, "only turned, not switched");
+    // Down past the last: it stops there.
+    for _ in 0..4 {
+        wheel_on_stack(cx, -1.);
+    }
+    assert!(drawn(cx, "tab-6"));
+
+    // Leaving puts the active tab back on top.
+    wheel_on_stack(cx, 1.);
+    assert!(drawn(cx, "tab-5"));
+    let away = bounds(cx, "sidebar-places-frame").center();
+    cx.simulate_mouse_move(away, None, Modifiers::none());
+    refresh(cx);
+    assert!(drawn(cx, "tab-6"), "the active tab again");
+
+    // A click on the card shown switches to it.
+    wheel_on_stack(cx, 1.);
+    wheel_on_stack(cx, 1.);
+    let card = bounds(cx, "tab-4");
+    click(cx, point(card.left() + px(30.), card.center().y));
+    assert_eq!(active(cx), 4, "switched to the tab the card showed");
+    assert!(drawn(cx, "tab-4"));
+
+    // The arrow lists them all.
+    let more = bounds(cx, "tab-stack-more").center();
+    click(cx, more);
+    assert_eq!(labels(cx).map(|l| l.len()), Some(7), "every tab");
+    cx.simulate_keystrokes("escape");
+    refresh(cx);
+
+    // Room again: the list is back.
+    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+    refresh(cx);
+    assert!(!drawn(cx, "tab-stack"));
+    assert!(!drawn(cx, "tabs-count"));
+    assert!(tab_shown(cx, 4));
+}
+
+/// The sidebar gets short (a smaller window, places that come in as Arke starts) while the active
+/// tab's highlight is on its way to a tab just switched to: on the stack's card it is there at
+/// once, or the card would have none from then on (#1588).
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn tabs_stacked_while_the_highlight_moves_keep_it(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    open_tabs(&ws, cx, 1);
+    let mut height = 900.;
+    while !drawn(cx, "tab-stack") {
+        height -= 20.;
+        assert!(height > 200., "the tabs stack before that");
+        cx.simulate_resize(gpui::size(px(1200.), px(height)));
+        refresh(cx);
+    }
+    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+    refresh(cx);
+    assert!(!drawn(cx, "tab-stack"));
+
+    crate::motion::force_for_test(true);
+    ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
+    cx.run_until_parked();
+    cx.simulate_resize(gpui::size(px(1200.), px(height)));
+    refresh(cx);
+    let glide = ws.update(cx, |ws, cx| ws.sidebar().read(cx).tab_glide());
+    crate::motion::force_for_test(false);
+    assert!(drawn(cx, "tab-stack"));
+    assert_eq!(glide, None, "the highlight is on the card");
+}
+
+/// The places give the tabs their room back (a section folded, the layout editor closed) with
+/// nothing else to draw after it: the tabs are listed again in the frames Arke asks for itself.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_tabs_unstack_by_themselves(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    open_tabs(&ws, cx, 2);
+    change(cx, |st| {
+        st.pinned = (0..30).map(|i| p(&format!("p{i:02}"))).collect();
+    });
+    refresh(cx);
+    assert!(drawn(cx, "tab-stack"), "the favorites take the room");
+
+    // The frames the test's own drawing left over first.
+    come_to_rest(cx);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.toggle_collapsed(SidebarSection::Favorites), cx);
+        });
+    });
+    come_to_rest(cx);
+    assert!(!drawn(cx, "tab-stack"));
+    assert!(tab_shown(cx, 2));
 }
 
 /// The open sidebar menu's rows, as drawn.
 fn menu(_ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Vec<String>> {
     side_menus::drawn(cx)
-}
-
-/// The open menu's rows, without the lines.
-fn labels(cx: &mut VisualTestContext) -> Option<Vec<String>> {
-    side_menus::labels(cx)
 }
 
 /// "Hide “…”" for the section whose name is the locale key `name`.

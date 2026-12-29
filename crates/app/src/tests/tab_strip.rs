@@ -8,20 +8,14 @@
 
 use std::sync::Arc;
 
-use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, px, size};
+use gpui::{Modifiers, Pixels, Point, px, size};
 
+use super::kit::{bounds, click_at_and_settle as press, come_to_rest, settle};
 use super::*;
 use crate::theme;
 
 /// Every tab shows this folder name, the title measured in #533.
 const NAME: &str = "Quarterly Reports 2026";
-
-fn settle(cx: &mut VisualTestContext) {
-    for _ in 0..4 {
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-    }
-}
 
 fn folder_named(name: &str, ix: usize) -> String {
     format!(r"C:\q{ix}\{name}")
@@ -29,11 +23,6 @@ fn folder_named(name: &str, ix: usize) -> String {
 
 fn folder(ix: usize) -> String {
     folder_named(NAME, ix)
-}
-
-fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
-    cx.debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} drawn"))
 }
 
 /// `debug_bounds` takes static names.
@@ -147,12 +136,6 @@ fn title_start(cx: &mut VisualTestContext, chars: usize) -> Pixels {
 
 fn offset(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Pixels {
     ws.update(cx, |ws, _| ws.strip_offset_for_test())
-}
-
-fn press(cx: &mut VisualTestContext, at: Point<Pixels>) {
-    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
-    settle(cx);
 }
 
 /// Tabs shrink to fit a row before wrapping, and all stay visible instead of scrolling.
@@ -270,6 +253,37 @@ fn overflowing_tabs_wrap_instead_of_scrolling(cx: &mut TestAppContext) {
     assert_eq!(edges(&ws, cx), (false, false));
 }
 
+/// The wheel over the strip switches the pane's active tab (down: next, up: previous),
+/// wherever on the strip the pointer rests, just above and below the tabs in their row too.
+/// (Upstream, where the strip scrolls sideways instead, nothing happened there.)
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_wheel_over_the_strip_switches_tabs_wherever_it_rests(cx: &mut TestAppContext) {
+    let (ws, cx) = strip_with_tabs(cx, 6, 6, 1200.);
+    let tabs = bounds(cx, "tab-strip-tabs-0");
+    let row = bounds(cx, "tab-strip-0");
+    for y in [tabs.center().y, row.top() + px(1.), row.bottom() - px(1.)] {
+        let at = Point::new(tabs.left() + tabs.size.width * 0.55, y);
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        settle(cx);
+        ws.update_in(cx, |ws, window, cx| ws.activate(2, window, cx));
+        settle(cx);
+        for (way, expect) in [(-3., 3), (3., 2)] {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: at,
+                delta: gpui::ScrollDelta::Lines(gpui::point(0., way)),
+                ..gpui::ScrollEvent::default()
+            });
+            settle(cx);
+            assert_eq!(
+                ws.update(cx, |ws, _| ws.active_ix()),
+                expect,
+                "wheel {way} at {at:?}"
+            );
+        }
+    }
+}
+
 /// #2376: once enough tabs are closed, the scroll buttons and "All tabs" go by themselves, with
 /// nothing else to draw the window again, and then the window comes to rest.
 #[gpui::test]
@@ -285,14 +299,7 @@ fn the_buttons_go_by_themselves_once_the_tabs_fit(cx: &mut TestAppContext) {
             ws.close_tab(last, window, cx);
         }
     });
-    cx.run_until_parked();
-    // Only the frames Arke asks for itself.
-    let mut frames = 0;
-    while cx.update(gpui::Window::simulate_next_frame) > 0 {
-        cx.run_until_parked();
-        frames += 1;
-        assert!(frames < 30, "the window comes to rest");
-    }
+    come_to_rest(cx);
     assert!(cx.debug_bounds("all-tabs").is_none(), "the list goes");
     assert!(
         cx.debug_bounds("strip-scroll-left").is_none()

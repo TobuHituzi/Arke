@@ -1247,6 +1247,12 @@ const UPDATE_KEYS_FILE: &str = "crates/app/src/update_sig.rs";
 fn arke_keys() -> Result<Vec<minisign::PublicKey>> {
     let source = std::fs::read_to_string(root().join(UPDATE_KEYS_FILE))
         .with_context(|| format!("reading {UPDATE_KEYS_FILE}"))?;
+    // Only the KEYS array: that file's tests also name keys Arke must not accept.
+    let source = source
+        .split_once("const KEYS")
+        .map_or(source.as_str(), |(_, rest)| rest)
+        .split_once("];")
+        .map_or(source.as_str(), |(keys, _)| keys);
     let keys: Vec<minisign::PublicKey> = source
         .split('"')
         .filter(|part| part.starts_with("RW"))
@@ -2017,8 +2023,8 @@ mod tests {
         dir
     }
 
-    const CARDS: &str = "---\ndefault: minor\narea: settings\nissues: [388]\nhighlight: 1\nmedia: cards\n---\n\n# Cards\nWhat's new has cards\n\n<!-- zh-TW -->\n# 卡片\n新功能頁有卡片\n\n<!-- zh-CN -->\n# 卡片\n新功能页有卡片\n";
-    const FIX: &str = "---\ndefault: patch\narea: menu\n---\n\nA fix\n\n<!-- zh-TW -->\n修好了\n\n<!-- zh-CN -->\n修好了\n";
+    const CARDS: &str = "---\ndefault: minor\narea: settings\nissues: [388]\nhighlight: 1\nmedia: cards\n---\n\n# Cards\nWhat's new has cards\n\n<!-- zh-TW -->\n# 卡片\n新功能頁有卡片\n\n<!-- zh-CN -->\n# 卡片\n新功能页有卡片\n\n<!-- ja -->\n# カード\n新機能紹介にはカードがあります\n";
+    const FIX: &str = "---\ndefault: patch\narea: menu\n---\n\nA fix\n\n<!-- zh-TW -->\n修好了\n\n<!-- zh-CN -->\n修好了\n\n<!-- ja -->\n直りました\n";
 
     /// The changesets waiting in this checkout can all go into the notes. Without this, one in
     /// another form would only be noticed at the release.
@@ -2096,7 +2102,7 @@ mod tests {
     fn a_highlight_in_steps_has_a_picture_for_each() {
         let block = "# Tags\nFiles can have tags\n\n## One\nFirst.\n\n## Two\nSecond.\n";
         let tags = format!(
-            "---\ndefault: minor\narea: files\nhighlight: 1\nmedia: tags\n---\n\n{block}\n<!-- zh-TW -->\n{block}\n<!-- zh-CN -->\n{block}"
+            "---\ndefault: minor\narea: files\nhighlight: 1\nmedia: tags\n---\n\n{block}\n<!-- zh-TW -->\n{block}\n<!-- zh-CN -->\n{block}\n<!-- ja -->\n{block}"
         );
         let all = [
             ("tags-1.webp", 10),
@@ -2133,7 +2139,7 @@ mod tests {
         let untitled = "---\ndefault: minor\nhighlight: 2\nmedia: big\n---\n\n# Big\nBig one\n\n<!-- zh-TW -->\n大的\n";
         let many = |place: u8| {
             format!(
-                "---\ndefault: minor\nhighlight: {place}\n---\n\n# T\nX\n<!-- zh-TW -->\n# T\nX\n<!-- zh-CN -->\n# T\nX\n"
+                "---\ndefault: minor\nhighlight: {place}\n---\n\n# T\nX\n<!-- zh-TW -->\n# T\nX\n<!-- zh-CN -->\n# T\nX\n<!-- ja -->\n# T\nX\n"
             )
         };
         let (three, again, four) = (many(3), many(3), many(4));

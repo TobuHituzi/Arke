@@ -31,7 +31,6 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Window, div,
     prelude::*,
 };
-use rust_i18n::t;
 
 use super::Explorer;
 use crate::a11y::A11yExt as _;
@@ -273,7 +272,7 @@ impl Explorer {
         Some(
             div()
                 .debug_selector(|| "tag-corner-alone".to_owned())
-                .h(theme::s_24())
+                .h(theme::h_status_row())
                 .flex()
                 .items_center()
                 .map(|d| {

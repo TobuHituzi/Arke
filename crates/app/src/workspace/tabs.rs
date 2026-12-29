@@ -17,10 +17,7 @@ use super::{CloseTab, NewTab, NewWindow, NextTab, PrevTab, ReopenClosedTab, Work
 use crate::explorer::{Explorer, Printers};
 use crate::settings::{SessionPage, SessionSearch, SessionTabV2, SettingsStore};
 
-/// Closed tabs remembered for Ctrl+Shift+T. Tabs closed together count as one.
-const CLOSED_TABS_MAX: usize = 20;
-
-/// What a tab takes with it when it comes back, reopened or in another window.
+/// What a pane takes with it when its tab comes back, reopened or in another window.
 pub(super) struct KeptPane {
     pub(super) path: PathBuf,
     /// Where Back and Forward go from it.
@@ -637,7 +634,7 @@ impl Workspace {
     /// Records a tab about to close, for Ctrl+Shift+T.
     pub(super) fn remember_closed(&mut self, side: usize, ix: usize, cx: &App) {
         if let Some(closed) = self.closed_tab(side, ix, cx) {
-            self.push_closed(closed);
+            self.closed.push(closed);
         }
     }
 
@@ -665,19 +662,6 @@ impl Workspace {
         })
     }
 
-    /// Adds a closed tab as the newest, letting the oldest go past [`CLOSED_TABS_MAX`], with the
-    /// ones closed together with it.
-    fn push_closed(&mut self, closed: ClosedTab) {
-        let last = |c: &ClosedTab| c.together == Together::Last;
-        let sets = self.closed.iter().filter(|c| last(c)).count();
-        if last(&closed) && sets >= CLOSED_TABS_MAX {
-            let rest = self.closed.iter().skip(1);
-            let oldest = 1 + rest.take_while(|c| !last(c)).count();
-            self.closed.drain(..oldest);
-        }
-        self.closed.push(closed);
-    }
-
     /// Closes the tabs `ids`, replaced by others: one Ctrl+Shift+T brings them all back. The
     /// caller says which tab is shown then.
     pub(super) fn close_replaced(&mut self, ids: &[u64], cx: &mut Context<Self>) {
@@ -694,7 +678,7 @@ impl Workspace {
                     continue;
                 }
                 if let Some(closed) = self.closed_tab(side, ix, cx) {
-                    self.push_closed(ClosedTab {
+                    self.closed.push(ClosedTab {
                         together,
                         shown: Some(id) == front,
                         ..closed

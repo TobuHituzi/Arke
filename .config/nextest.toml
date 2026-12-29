@@ -75,3 +75,9 @@ slow-timeout = { period = "30s", terminate-after = 3 }
 [[profile.default.overrides]]
 filter = 'test(=tests::keyboard_reach::sort_flyout_by_keyboard)'
 slow-timeout = { period = "30s", terminate-after = 6 }
+
+# Drags a marquee over the bin rows at every scale and scale factor, with both panes drawn:
+# ~20 s alone on this machine, over the 30 s default under the full suite.
+[[profile.default.overrides]]
+filter = "test(=tests::recycle_bin::a_marquee_takes_the_bin_rows_under_it)"
+slow-timeout = { period = "30s", terminate-after = 3 }

@@ -9,11 +9,11 @@
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, Subscription, Window, div, prelude::*, px, svg,
 };
-use rust_i18n::t;
 use std::sync::Arc;
 
 use super::Workspace;
 use crate::assets::Icon;
+use crate::explorer::Explorer;
 use crate::page_filter::FilterPage as _;
 use crate::recycle_bin::{RecycleBin, RecycleEvent};
 use crate::settings::SettingsStore;
@@ -132,6 +132,11 @@ impl Workspace {
             .as_ref()
             .filter(|p| self.shows_at(&p.owner, side))
             .map(|p| p.view.focus_handle(cx))
+    }
+
+    /// The list that draws the menu of the page's items.
+    pub(super) fn recycle_menu_list(&self, cx: &App) -> Option<Entity<Explorer>> {
+        self.pages.recycle.as_ref()?.view.read(cx).menu_list()
     }
 
     /// Whether the keyboard is in the command bar of the page the active tab shows (#1042).

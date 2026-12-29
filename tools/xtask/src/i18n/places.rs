@@ -79,6 +79,10 @@ fn readmes(root: &Path, found: &mut Vec<String>) {
         }
     }
     for lang in &with_readme {
+        // The fork's README.md is its Japanese fork readme, without the language line.
+        if lang.code == arke_lang::FALLBACK {
+            continue;
+        }
         let name = readme_name(lang.code);
         let Ok(text) = read(root, &name) else {
             continue;

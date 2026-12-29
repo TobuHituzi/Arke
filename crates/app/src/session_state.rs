@@ -203,6 +203,23 @@ impl SessionState {
         true
     }
 
+    /// Arke renamed items: the recent folders that are one of them, or inside one, go on to the
+    /// new path (#3045), once each. Returns whether that changed them.
+    pub(crate) fn follow_renames(&mut self, renames: &crate::workspace::Renames) -> bool {
+        let mut followed = false;
+        for path in &mut self.recent {
+            if let Some(new) = renames.rebased(path) {
+                *path = new;
+                followed = true;
+            }
+        }
+        if followed {
+            let mut seen = std::collections::HashSet::new();
+            self.recent.retain(|p| seen.insert(arke_core::path::key(p)));
+        }
+        followed
+    }
+
     /// Something was put on the shelf: whoever did it needs no telling of it. Returns whether that
     /// changed anything.
     pub(crate) fn shelf_used(&mut self) -> bool {
@@ -284,8 +301,8 @@ impl SessionState {
     /// whatever the start location is, as in a browser (#298). A tab pinned in two windows on the
     /// same folders comes back once per pane. One on Home or another page comes back on it: that
     /// is what was pinned (#2604), as going elsewhere from a pinned tab opens a tab of its own.
-    /// Settings and the Recycle Bin are open once in a window, whatever folder is under them, so
-    /// across panes too; the shelf's list likewise once in its pane.
+    /// Settings, the Recycle Bin and the shelf are open once in a window, whatever folder is
+    /// under them, so across panes too.
     pub(crate) fn last_pinned_tabs(&self, orientation: PaneOrientation) -> Session {
         // Per pane: a folder pinned in two windows (or both panes, separately) comes back
         // once per pane. Windows are walked in order, so a page pinned in two of them keeps
@@ -304,7 +321,10 @@ impl SessionState {
                     if groups[side].iter().any(same) {
                         continue;
                     }
-                    if let Some(page @ (SessionPage::Settings | SessionPage::Recycle)) = tab.page {
+                    if let Some(
+                        page @ (SessionPage::Settings | SessionPage::Recycle | SessionPage::Shelf),
+                    ) = tab.page
+                    {
                         if pages_taken.contains(&page) {
                             continue;
                         }

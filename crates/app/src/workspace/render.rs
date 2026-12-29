@@ -9,7 +9,6 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, MouseUpEvent, Window, div,
     prelude::*, px,
 };
-use rust_i18n::t;
 
 use super::sidebar::SidebarAction;
 use super::tooltips::{note_drop, note_menu_open};
@@ -792,6 +791,27 @@ impl Workspace {
             });
         strip
             .child(self.sidebar.read(cx).tabs_glide[side].layer(scroll.clone()))
+            // Maximized, the screen's top edge is the pointer's stop: the tabs reach it, where the
+            // title row's drag area would take the click and start moving the window (#1095).
+            // Under the tabs' own area, or it would keep the wheel from them.
+            .when(in_title && window.is_maximized(), |d| {
+                d.child(
+                    div()
+                        .id("tab-strip-edge")
+                        .debug_selector(|| "tab-strip-edge".to_owned())
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(tabstrip::top_edge_reach())
+                        .cursor_pointer()
+                        // Under the pointer the drag area behind it isn't asked: not a caption.
+                        .occlude()
+                        .on_click(cx.listener(|this, e: &ClickEvent, window, cx| {
+                            this.click_tab_column(e.position().x, window, cx);
+                        })),
+                )
+            })
             .child(
                 div()
                     .id(("tab-strip-tabs", side))
@@ -808,24 +828,8 @@ impl Workspace {
             .when(in_title && edges.overflow, |d| {
                 d.child(Self::all_tabs_list(side, tabstrip::TitleFold::KEPT, cx))
             })
+            // After the tabs, so it reads their layout of this frame.
             .when(in_title, |d| d.child(self.strip_watch(side, edges)))
-            .when(in_title && window.is_maximized(), |d| {
-                d.child(
-                    div()
-                        .id("tab-strip-edge")
-                        .debug_selector(|| "tab-strip-edge".to_owned())
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .h(tabstrip::top_edge_reach())
-                        .cursor_pointer()
-                        .occlude()
-                        .on_click(cx.listener(|this, e: &ClickEvent, window, cx| {
-                            this.click_tab_column(e.position().x, window, cx);
-                        })),
-                )
-            })
             .when(!in_title, |d| d.children(self.strip_row_end(side, edges, cx)))
             .into_any_element()
     }

@@ -7,6 +7,7 @@
 
 use gpui::{Modifiers, MouseButton, Pixels, point, px};
 
+use super::kit::bounds as drawn;
 use super::*;
 use crate::folder_views::FolderViewStore;
 use crate::prefs::Col;
@@ -540,12 +541,6 @@ fn the_header_menu_sizes_the_column_clicked(cx: &mut TestAppContext) {
     assert!(rows[1].1, "all columns can still be sized");
 }
 
-/// Painted bounds of `selector`, which must be drawn.
-fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<Pixels> {
-    cx.debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} is not drawn"))
-}
-
 /// Drags the shared preview pane's edge (its left border) by `dx`.
 fn drag_preview_edge(cx: &mut VisualTestContext, dx: Pixels) {
     let pane = drawn(cx, "shared-preview");
@@ -671,9 +666,9 @@ fn columns_fit_beside_the_preview_pane(cx: &mut TestAppContext) {
     let after_size_drag = columns(&view, cx)[0].2;
     assert_eq!(after_size_drag, name - px(90.));
 
-    // Wider still: the fork drops Type from the narrow split's columns first, keeping the
-    // hand-sized columns; then Name gives way to its minimum and the columns scroll under the
-    // preview (#1684). The width dragged to is kept.
+    // Wider still: Name gives way to its minimum and the columns scroll under the preview
+    // (#1684); the Type column no longer disappears in a narrow pane, it goes behind the
+    // other columns, a scroll to the right away (#3010). The width dragged to is kept.
     drag_preview_edge(cx, px(-150.));
     assert_eq!(shared_width(&ws, cx), Some(586.));
     let widths_without_type = [120., 149., 115.].map(|w| Some(px(w)));
@@ -683,9 +678,10 @@ fn columns_fit_beside_the_preview_pane(cx: &mut TestAppContext) {
             .map(|col| cols.iter().find(|c| c.0 == col).map(|c| c.2))
     };
     assert_eq!(without_type(cx), widths_without_type);
-    assert!(
-        hand_sized(cx)[2].is_none(),
-        "the Type column steps aside in a narrow pane"
+    assert_eq!(
+        hand_sized(cx)[2],
+        Some(px(149.)),
+        "the Type column stays in a narrow pane"
     );
     drag_preview_edge(cx, px(-364.));
     assert_eq!(shared_width(&ws, cx), Some(950.));
